@@ -51,23 +51,26 @@ Use **`uv` only**: `uv add pkg`, `uv add --dev pkg`, `uv run tool`. Commit `uv.l
 - There is no list-items endpoint for MeuPluggy accounts.
 - The API key lasts 2 h.
 
-**Claude**
+**LLM (llmrouter)**
 
-- `system` goes in the top-level parameter, never as a `messages[0]` system role.
-- Send no `temperature` (Claude 5.5 models reject non-default sampling parameters).
-- Keep the history append-only.
-
-**Ollama**
-
-- Set `think` and `num_ctx` explicitly.
-- Tool results are sent as `role: "tool"` with `tool_name`.
+- `llmrouter` (https://github.com/fortalbrz/llmrouter) is the **only** LLM service. Do not add provider SDKs, HTTP or
+  SSE code to this project; fix or extend llmrouter instead.
+- It is plain text chat: tools are called through the text protocol in `chat.py` (`<fn_call>` / `<fn_result>`), and
+  `FinanceAssistant` owns the loop. Do not rename the tags to `<tool_call>`: Ollama's server-side parser for Qwen
+  models intercepts it and fails with HTTP 500.
+- An explicit provider is never probed or replaced; `auto` (or none) defers to llmrouter's detection.
+- Every failure is a `llmrouter.LLMError`. The system message is the first history entry, and llmrouter rolls back its
+  own failed turns; `FinanceAssistant` rolls back the tool rounds on top.
+- Send no `temperature` of your own beyond `LLM_TEMPERATURE`; llmrouter drops it where the backend rejects it.
+- llmrouter cannot pass `think` or `num_ctx` to Ollama. Set `OLLAMA_CONTEXT_LENGTH` on the Ollama server when the
+  prompt (system text, tool catalogue, snapshot and tool rows, several thousand tokens) does not fit its default context.
 
 ## 6. Testing
 
 - Run `uv run pytest`. Coverage must stay at or above 90%.
 - Tests never hit the network:
-  - use `httpx.MockTransport` for Pluggy and Claude;
-  - use fake clients for Ollama;
+  - use `httpx.MockTransport` for Pluggy;
+  - use `tests/fakes.py::ScriptedChat` (a real llmrouter `BaseChat` with a scripted backend) for the LLM;
   - use the synthetic dataset in `tests/conftest.py`.
 - Every bug fix needs a regression test, for example the "aggregates only" rule in the system prompt.
 - Manual live smoke tests (synthetic DB, real LLM) are described in `docs/development.md`.

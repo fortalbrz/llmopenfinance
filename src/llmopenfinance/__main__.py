@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """llmopenfinance — command line interface.
 
-Console chat with an LLM financial assistant (Claude or Ollama) over the user's Open Finance
+Console chat with an LLM financial assistant (any llmrouter provider) over the user's Open Finance
 data (Pluggy), cached in a local DuckDB database.
 
 Commands: ``chat`` (default), ``server``, ``ask``, ``sync``, ``status``, ``connect``, ``items add|list|remove``.
@@ -29,8 +29,10 @@ from types import ModuleType
 from typing import Annotated, Any
 
 import typer
+from llmrouter import UnknownProviderError, normalize_provider, provider_names
 
 from llmopenfinance import __version__, ui
+from llmopenfinance.chat import model_label, provider_name
 from llmopenfinance.constants import (
     DEFAULT_DB_PATH,
     DEFAULT_PROVIDER,
@@ -92,12 +94,35 @@ _resolve_language()
 @dataclass
 class _State:
     verbose: bool = False
-    provider: str = DEFAULT_PROVIDER
+    provider: str | None = None
     model: str = ""
     db_path: Path = field(default_factory=lambda: DEFAULT_DB_PATH)
 
 
 _state = _State()
+_PROVIDERS = " | ".join([DEFAULT_PROVIDER, *provider_names()])
+_PROVIDER_HELP = t("cli.option.provider", providers=_PROVIDERS)
+
+
+def _validate_provider(value: str) -> str:
+    """Check ``--provider`` against llmrouter's providers and aliases, before anything else runs.
+
+    Args:
+        value: What the user typed (``auto`` or empty = let llmrouter choose).
+
+    Returns:
+        str: The value, unchanged (llmrouter resolves aliases itself).
+
+    Raises:
+        typer.BadParameter: When llmrouter does not know the provider.
+    """
+    if value.strip().lower() not in {"", DEFAULT_PROVIDER}:
+        try:
+            normalize_provider(value)
+        except UnknownProviderError as exc:
+            raise typer.BadParameter(t("llm.error.unknown_provider", provider=value, providers=_PROVIDERS)) from exc
+    return value
+
 
 # Seam for tests: the browser is never opened from them.
 _open_browser = webbrowser.open
@@ -128,7 +153,15 @@ def _configure(
     ctx: typer.Context,
     verbose: Annotated[bool, typer.Option("--verbose", "-v", help=t("cli.option.verbose"))] = False,
     provider: Annotated[
-        str, typer.Option("--provider", "-p", help=t("cli.option.provider"), envvar=ENV_PROVIDER)
+        str,
+        typer.Option(
+            "--provider",
+            "-p",
+            help=_PROVIDER_HELP,
+            envvar=ENV_PROVIDER,
+            callback=_validate_provider,
+            metavar="PROVIDER",
+        ),
     ] = DEFAULT_PROVIDER,
     model: Annotated[str, typer.Option("--model", "-m", help=t("cli.option.model"))] = "",
     db: Annotated[str, typer.Option("--db", help=t("cli.option.db"), envvar=ENV_DB_PATH)] = "",
@@ -166,21 +199,19 @@ def _pluggy_client() -> Any:
     return PluggyClient.from_env()
 
 
-def _llm(provider: str, model: str, *, think: bool = False) -> Any:
-    """Instantiate the configured LLM chat backend.
+def _llm(provider: str | None, model: str) -> Any:
+    """Create the llmrouter chat for the configured provider.
 
     Args:
-        provider: ``claude`` or ``ollama``.
-        model: Model id (empty = default).
-        think: Enable thinking for Ollama models.
+        provider: A llmrouter provider name or alias; ``None``, empty or ``auto`` lets llmrouter choose.
+        model: Model id (empty = the provider's default).
 
     Returns:
-        Any: ``AbstractChat`` instance.
+        Any: A llmrouter ``BaseChat``.
     """
-    from llmopenfinance.chat import get_llm
+    from llmopenfinance.chat import create_llm
 
-    kwargs: dict[str, Any] = {"think": think} if provider == "ollama" else {}
-    return get_llm(provider, model, **kwargs)
+    return create_llm(provider, model)
 
 
 # ---------------------------------------------------------------------------
@@ -234,13 +265,12 @@ def _run_sync(*, force: bool = False) -> int:
 _ChatSession = ChatSession
 
 
-def _build_assistant(session: ChatSession, *, think: bool, enable_sql: bool | None) -> Any:
+def _build_assistant(session: ChatSession, *, enable_sql: bool | None) -> Any:
     """Create the LLM backend + tools + assistant, showing the connection check and any error.
 
     Args:
         session: Chat session (read-only store).
-        think: Enable Ollama thinking.
-        enable_sql: Expose ``run_sql`` (``None`` = on for Claude, off for Ollama).
+        enable_sql: Expose ``run_sql`` (``None`` = on for remote providers, off for local ones).
 
     Returns:
         Any: ``FinanceAssistant`` or ``None`` when the LLM is unreachable.
@@ -250,7 +280,7 @@ def _build_assistant(session: ChatSession, *, think: bool, enable_sql: bool | No
         session,
         provider=_state.provider,
         model=_state.model,
-        options=BuildOptions(think=think, enable_sql=enable_sql),
+        options=BuildOptions(enable_sql=enable_sql),
         notify=ui.show_notice,  # each line as it happens, so "verifying" shows before the slow check
     )
     return build.assistant
@@ -375,12 +405,11 @@ def _maybe_sync(*, sync: bool) -> None:
     _run_sync()
 
 
-def _handle_chat(*, sync: bool = True, think: bool = False, enable_sql: bool | None = None) -> int:
+def _handle_chat(*, sync: bool = True, enable_sql: bool | None = None) -> int:
     """Run the interactive chat session.
 
     Args:
         sync: Synchronize Pluggy data before chatting.
-        think: Enable Ollama thinking.
         enable_sql: Expose ``run_sql`` (``None`` = provider default).
 
     Returns:
@@ -389,12 +418,12 @@ def _handle_chat(*, sync: bool = True, think: bool = False, enable_sql: bool | N
     _maybe_sync(sync=sync)
     session = _ChatSession(_open_store)
     try:
-        assistant = _build_assistant(session, think=think, enable_sql=enable_sql)
+        assistant = _build_assistant(session, enable_sql=enable_sql)
         if assistant is None:
             return 1
         if session.store.counts()["transactions"] == 0:
             ui.show_notice(Notice("warn", t("chat.no_transactions")))
-        ui.banner(assistant.chat.provider, assistant.chat.model, get_language(), __version__)
+        ui.banner(provider_name(assistant.chat), model_label(assistant.chat), get_language(), __version__)
         ui.show_notice(Notice("info", "\n" + t("chat.ready") + " " + _help_text().splitlines()[0]))
         ui.show_notice(Notice("dim", "=" * 70))
         return _chat_loop(assistant, session)
@@ -412,7 +441,6 @@ class ServerOptions:
         threads: Waitress worker threads.
         open_browser: Open the page in the browser once the server is ready.
         sync: Synchronize Pluggy data before serving.
-        think: Enable Ollama thinking.
         enable_sql: Expose ``run_sql`` (``None`` = provider default).
     """
 
@@ -421,7 +449,6 @@ class ServerOptions:
     threads: int
     open_browser: bool
     sync: bool
-    think: bool
     enable_sql: bool | None
 
 
@@ -491,9 +518,9 @@ def _web_context(web: ModuleType, session: ChatSession, assistant: Any, options:
             token=web.new_token(),
             host=options.host,
             port=options.port,
-            options=BuildOptions(think=options.think, enable_sql=options.enable_sql),
-            provider=assistant.chat.provider,
-            model=assistant.chat.model,
+            options=BuildOptions(enable_sql=options.enable_sql),
+            provider=provider_name(assistant.chat),
+            model=model_label(assistant.chat),
         )
     except Exception as exc:
         # No logger.exception: through the CLI's handler it would print a traceback; the details are INFO (``-v``).
@@ -542,7 +569,7 @@ def _handle_server(options: ServerOptions) -> int:
     _maybe_sync(sync=options.sync)
     session = _ChatSession(_open_store)
     try:
-        assistant = _build_assistant(session, think=options.think, enable_sql=options.enable_sql)
+        assistant = _build_assistant(session, enable_sql=options.enable_sql)
         if assistant is None:
             return 1
         if session.store.counts()["transactions"] == 0:
@@ -578,7 +605,7 @@ def _handle_ask(question: str, *, sync: bool = False, enable_sql: bool | None = 
     _maybe_sync(sync=sync)
     session = _ChatSession(_open_store)
     try:
-        assistant = _build_assistant(session, think=False, enable_sql=enable_sql)
+        assistant = _build_assistant(session, enable_sql=enable_sql)
         if assistant is None:
             return 1
         return 0 if _render_answer(assistant, question) else 1
@@ -766,11 +793,10 @@ def _handle_connect(*, sandbox: bool = False, sync: bool = True) -> int:
 @app.command(help=t("cli.chat.help"), rich_help_panel=t("cli.panel.chat"))
 def chat(
     sync: Annotated[bool, typer.Option("--sync/--no-sync", help=t("cli.chat.sync"))] = True,
-    think: Annotated[bool, typer.Option("--think", help=t("cli.chat.think"))] = False,
     sql: Annotated[bool | None, typer.Option("--sql/--no-sql", help=t("cli.chat.sql"))] = None,
 ) -> None:
     """Run the interactive chat (default command)."""
-    raise typer.Exit(code=_handle_chat(sync=sync, think=think, enable_sql=sql))
+    raise typer.Exit(code=_handle_chat(sync=sync, enable_sql=sql))
 
 
 @app.command(help=t("cli.server.help"), rich_help_panel=t("cli.panel.chat"))
@@ -780,13 +806,10 @@ def server(
     threads: Annotated[int, typer.Option("--threads", min=2, help=t("cli.server.threads"))] = DEFAULT_WEB_THREADS,
     browser: Annotated[bool, typer.Option("--browser/--no-browser", help=t("cli.server.browser"))] = True,
     sync: Annotated[bool, typer.Option("--sync/--no-sync", help=t("cli.server.sync"))] = True,
-    think: Annotated[bool, typer.Option("--think", help=t("cli.server.think"))] = False,
     sql: Annotated[bool | None, typer.Option("--sql/--no-sql", help=t("cli.server.sql"))] = None,
 ) -> None:
     """Serve the chat as a local web page."""
-    options = ServerOptions(
-        host=host, port=port, threads=threads, open_browser=browser, sync=sync, think=think, enable_sql=sql
-    )
+    options = ServerOptions(host=host, port=port, threads=threads, open_browser=browser, sync=sync, enable_sql=sql)
     raise typer.Exit(code=_handle_server(options))
 
 

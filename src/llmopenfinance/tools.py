@@ -1,9 +1,9 @@
 """Tools the LLM can call to query the user's financial data.
 
-One registry renders the same specs for both providers (Anthropic ``input_schema`` and Ollama
-``function.parameters``). :meth:`ToolRegistry.run` never raises: invalid arguments and handler
+The registry renders its specs as text for the system prompt (see :mod:`llmopenfinance.chat` for the call
+protocol). :meth:`ToolRegistry.run` never raises: invalid arguments and handler
 errors come back as ``is_error`` results with an actionable message so the model can self-correct.
-Tool descriptions are static (stable prompt-cache prefix); results are compact JSON, row-capped.
+Tool descriptions are static; results are compact JSON, row-capped.
 Descriptions follow the process language: :func:`build_base_tools` and :func:`build_sql_tool` build them on
 demand, and ``BASE_TOOLS`` / ``SQL_TOOL`` are module attributes resolved on access, never at import.
 """
@@ -33,7 +33,7 @@ class ToolCall:
     """A tool invocation requested by the model.
 
     Attributes:
-        id: Provider call id (synthesized for Ollama).
+        id: Call id (``call_N``, assigned when the reply is parsed).
         name: Tool name.
         arguments: Parsed JSON arguments.
     """
@@ -62,7 +62,7 @@ class ToolResult:
 
 @dataclass(frozen=True)
 class ToolSpec:
-    """Provider-agnostic tool definition.
+    """Tool definition.
 
     Attributes:
         name: Tool name.
@@ -76,24 +76,14 @@ class ToolSpec:
     parameters: Mapping[str, Any]
     handler: Handler
 
-    def anthropic(self) -> dict[str, Any]:
-        """Render for the Anthropic Messages API.
+    def describe(self) -> str:
+        """Render for the system prompt (llmrouter has no native tool calling).
 
         Returns:
-            dict[str, Any]: ``{"name", "description", "input_schema"}``.
+            str: A heading with the tool name, its description and the JSON Schema of its arguments.
         """
-        return {"name": self.name, "description": self.description, "input_schema": dict(self.parameters)}
-
-    def ollama(self) -> dict[str, Any]:
-        """Render for Ollama ``/api/chat``.
-
-        Returns:
-            dict[str, Any]: ``{"type": "function", "function": {...}}``.
-        """
-        return {
-            "type": "function",
-            "function": {"name": self.name, "description": self.description, "parameters": dict(self.parameters)},
-        }
+        schema = json.dumps(dict(self.parameters), ensure_ascii=False, separators=(",", ":"))
+        return f"### {self.name}\n{self.description}\n{t('tool.arguments_label')}: {schema}"
 
 
 # ---------------------------------------------------------------------------
@@ -399,21 +389,13 @@ class ToolRegistry:
         """Registered tool names."""
         return [spec.name for spec in self.specs]
 
-    def anthropic_tools(self) -> list[dict[str, Any]]:
-        """Tool list for the Anthropic API.
+    def describe(self) -> str:
+        """Render every tool for the system prompt.
 
         Returns:
-            list[dict[str, Any]]: Tool definitions.
+            str: The tool catalogue, one block per tool in registration (alphabetical) order.
         """
-        return [spec.anthropic() for spec in self.specs]
-
-    def ollama_tools(self) -> list[dict[str, Any]]:
-        """Tool list for Ollama.
-
-        Returns:
-            list[dict[str, Any]]: Tool definitions.
-        """
-        return [spec.ollama() for spec in self.specs]
+        return "\n\n".join(spec.describe() for spec in self.specs)
 
     def reset_cache(self) -> None:
         """Forget memoized results (call once per user question or after a sync)."""

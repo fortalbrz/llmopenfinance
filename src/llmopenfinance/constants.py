@@ -7,16 +7,10 @@ see ``docs/usage.md`` for the full list.
 from datetime import timedelta, timezone
 from pathlib import Path
 
-# --- LLM providers -----------------------------------------------------------
-DEFAULT_PROVIDER = "claude"
-DEFAULT_CLAUDE_MODEL = "claude-sonnet-5-5"
-DEFAULT_OLLAMA_MODEL = "qwen3.5:9b"
-DEFAULT_OLLAMA_SERVER = "http://localhost:11434"
-DEFAULT_OLLAMA_NUM_CTX = 16384
-DEFAULT_OLLAMA_KEEP_ALIVE = "30m"
-CLAUDE_API_URL = "https://api.anthropic.com"
-CLAUDE_API_VERSION = "2023-06-01"
-CLAUDE_MAX_TOKENS = 64000
+# --- LLM providers (everything else lives in llmrouter) -----------------------
+DEFAULT_PROVIDER = "auto"  # llmrouter picks the first usable provider (or LLMROUTER_PROVIDER)
+LLM_TEMPERATURE = 0.2  # low: the answers quote numbers from tools; backends without the knob ignore it
+LOCAL_PROVIDERS = frozenset({"ollama", "llamacpp"})  # run on this machine: no financial data leaves it
 
 # --- Pluggy ------------------------------------------------------------------
 PLUGGY_API_URL = "https://api.pluggy.ai"
@@ -33,7 +27,6 @@ ENV_PLUGGY_ITEM_IDS = "PLUGGY_ITEM_IDS"
 ENV_DB_PATH = "LLMOPENFINANCE_DB"
 ENV_PROVIDER = "LLMOPENFINANCE_PROVIDER"
 ENV_LANG = "LLMOPENFINANCE_LANG"
-ENV_ANTHROPIC_KEYS = ("ANTHROPIC_API_KEY", "CLAUDE_TOKEN")
 
 # --- Language ----------------------------------------------------------------
 DEFAULT_LANGUAGE = "pt-BR"

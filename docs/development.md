@@ -15,9 +15,16 @@ filled with the synthetic test dataset. This never touches your real bank data:
 ```powershell
 uv run python -c "from tests.conftest import populate; from llmopenfinance.store import FinanceStore; s = FinanceStore('smoke.duckdb'); populate(s); s.close()"
 
+uv run llmrouter providers                       # which providers work on this machine
 uv run llmopenfinance --db smoke.duckdb ask "Quais assinaturas eu tenho?"
 uv run llmopenfinance --provider ollama --db smoke.duckdb ask "Liste as 3 maiores despesas de novembro de 2026."
 ```
+
+Without `--provider`, llmrouter picks the first working provider; a hosted one receives the synthetic data, which is fine
+here but would not be for your real database. Try more than one provider: the text tool protocol is the part that
+depends on the model, and a server-side parser can interfere with it (for example, `<tool_call>` tags are intercepted
+by Ollama for Qwen models, which is why the protocol uses `<fn_call>`). If a model never calls tools, run the same
+question with `-v` and read what it wrote.
 
 Expected results for the second question: R$ 300,00 (Loja de Móveis), R$ 250,00 (Mercado Livre) and R$ 210,00
 (Amazon), found through a `query_transactions` call. If the model answers without the
@@ -43,7 +50,7 @@ installments). They don't count toward item limits and are deleted after 30 days
    `enum`, `format` and min/max wherever they apply.
 3. Add tests in `test_analytics.py` (exact values on the synthetic dataset) and add the tool to
    `test_tools.py::test_every_tool_runs`.
-4. Keep tool lists and descriptions static. Claude's prompt cache depends on a stable prefix.
+4. Keep tool lists and descriptions static. They are rendered into the system prompt (`ToolSpec.describe`), and a stable prefix lets providers with prompt caching reuse it.
 
 
 ## Web page smoke test (synthetic data)

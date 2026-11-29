@@ -1,7 +1,8 @@
 # llm open finance
 
 Talk to your own bank data from the terminal. `llmopenfinance` is a console chat with an LLM financial assistant
-(**Claude**, **ChatGPT**, **Gemini** - all with OATH - or a local **Ollama** model). It answers questions about your accounts, credit cards, investments and
+(**Claude**, **ChatGPT/Codex**, **Gemini** - with an API key or an OAuth sign-in - or a local **Ollama** / **llama.cpp**
+model, all through [llmrouter](https://github.com/fortalbrz/llmrouter)). It answers questions about your accounts, credit cards, investments and
 loans, using data pulled through Brazilian **Open Finance** via [Pluggy](https://pluggy.ai) and cached in a local **DuckDB** database.
 
 - [[Documentação em Português (pt-BR)](README.pt-BR.md)]
@@ -107,16 +108,49 @@ uv sync
 # 2. Credentials (Pluggy application clientId/clientSecret from dashboard.pluggy.ai)
 $env:PLUGGY_USERNAME = "<clientId>"
 $env:PLUGGY_PASSWORD = "<clientSecret>"
-$env:CLAUDE_CODE_OAUTH_TOKEN = "<key>"          # only for the default Claude provider
 
-# 3. Connect your banks (MeuPluggy, free for personal use) — see docs/pluggy-setup.md
+# 3. One LLM provider (see "LLM providers" below): an API key, a sign-in or a local server
+$env:ANTHROPIC_API_KEY = "<key>"                # e.g. Claude through the Anthropic API
+
+# 4. Connect your banks (MeuPluggy, free for personal use) — see docs/pluggy-setup.md
 uv run llmopenfinance items add <item-id>       # item ids copied from the Pluggy dashboard
 #   or: uv run llmopenfinance connect           # opens the Pluggy Connect widget in your browser
 
-# 4. Chat (syncs first)
-uv run llmopenfinance                           # Claude (claude-sonnet-5-5)
-uv run llmopenfinance --provider ollama         # 100% local (qwen3.5:9b)
+# 5. Chat (syncs first)
+uv run llmopenfinance                           # auto-detects the first usable provider
+uv run llmopenfinance --provider anthropic      # a specific provider
+uv run llmopenfinance --provider ollama --model qwen3.5:9b   # 100% local
 ```
+
+## LLM providers
+
+The LLM layer is [llmrouter](https://github.com/fortalbrz/llmrouter), which is the only LLM service this project uses
+(it is installed from GitHub with the project: `uv sync`). Pick the provider with `--provider <name>`, the
+`LLMOPENFINANCE_PROVIDER` variable, or leave it out to let llmrouter auto-detect.
+
+| `--provider` | Backend | Needs |
+|---|---|---|
+| `claude-agent-token` | Claude Agent SDK, long-lived token | `CLAUDE_CODE_OAUTH_TOKEN` |
+| `claude-agent-login` | Claude Agent SDK, Claude CLI login | `claude auth login` |
+| `anthropic` (alias `claude`) | Anthropic Messages API | `ANTHROPIC_API_KEY` |
+| `gemini` | Gemini API | `GEMINI_API_KEY` |
+| `antigravity` | Gemini through the Antigravity CLI (`agy`) | `agy` signed in |
+| `codex` | OpenAI Codex (ChatGPT plan or API key) | `codex login` |
+| `ollama` | Local Ollama server | a running server (`OLLAMA_SERVER`) |
+| `llamacpp` | Local llama.cpp `llama-server` | a running server (`LLAMACPP_SERVER`) |
+
+- **Chosen explicitly** (`--provider`, or `LLMOPENFINANCE_PROVIDER`): that provider is used, never replaced. An unknown
+  name stops the program with exit status 2 and the list of valid names; an unusable one (missing key, SDK or server)
+  is reported before the chat starts.
+- **Not chosen** (or `auto`): llmrouter reads its own `LLMROUTER_PROVIDER` variable and otherwise probes the providers
+  in the order of the table and uses the first one that works. A machine with `ANTHROPIC_API_KEY` set therefore picks
+  Claude; use `--provider ollama` to stay local.
+- `--model` (or the provider's own variable, e.g. `OLLAMA_MODEL`) picks the model; empty means the provider's default.
+- `uv run llmrouter providers` shows why each provider is or is not available. llmrouter accepts more aliases
+  (`llama.cpp`, `google`, ...): `uv run llmrouter describe` lists them all.
+- llmrouter is a plain chat API, so the tools are called through a small text protocol that works the same on every
+  provider (see [docs/architecture.md](docs/architecture.md#how-tools-are-called)). Small local models follow it less
+  reliably than the large hosted ones.
 
 ## Commands
 
@@ -130,7 +164,7 @@ uv run llmopenfinance --provider ollama         # 100% local (qwen3.5:9b)
 | `llmopenfinance connect [--sandbox]` | Connects accounts through the Pluggy Connect widget on a local page |
 | `llmopenfinance items add/list/remove` | Manages the registered Pluggy item ids |
 
-Global options: `--provider claude|ollama`, `--model <id>`, `--db <file>`, `-v`.
+Global options: `--provider <llmrouter provider>|auto`, `--model <id>`, `--db <file>`, `-v`.
 See [docs/usage.md](docs/usage.md) for the full reference.
 
 ## Language
@@ -140,7 +174,7 @@ the assistant's system prompt and its answers. Pick one with the `LLMOPENFINANCE
 no command-line option for it.
 
 ```powershell
-$env:LLllmopenfinanceNCE_LANG = "en"    # or "pt-BR"
+$env:LLMOPENFINANCE_LANG = "en"    # or "pt-BR"
 uv run llmopenfinance
 ```
 
@@ -162,8 +196,8 @@ uv run llmopenfinance server --no-browser --no-sync --port 8123
 ```
 
 Options: `--host` (default `127.0.0.1`), `--port` (`8000`), `--threads` (`4`, at least 2), `--browser/--no-browser`,
-`--sync/--no-sync`, `--think` and `--sql/--no-sql` (the last three work as in `chat`). Without the extra the command
-prints the install line and exits with status 1.
+`--sync/--no-sync` and `--sql/--no-sql` (the last two work as in `chat`); the global `--provider` and `--model` choose
+the LLM. Without the extra the command prints the install line and exits with status 1.
 
 Security, in short (details in [docs/usage.md](docs/usage.md#server)):
 
@@ -178,7 +212,7 @@ Security, in short (details in [docs/usage.md](docs/usage.md#server)):
 ## How it works
 
 ```text
-Pluggy API ──sync──▶ DuckDB (local) ──read-only──▶ tools ◀──tool calls── LLM (Claude / Ollama)
+Pluggy API ──sync──▶ DuckDB (local) ──read-only──▶ tools ◀──tool calls── LLM (any llmrouter provider)
                          │                                                    ▲
                          └──── financial snapshot (aggregates) ───────────────┘ system prompt
 ```
@@ -192,16 +226,17 @@ Pluggy API ──sync──▶ DuckDB (local) ──read-only──▶ tools ◀
 - **Assistant** (`agent.py`, `tools.py`, `analytics.py`):
   - The system prompt carries a compact snapshot of your finances.
   - The model calls deterministic SQL tools to get the details, so the numbers it gives come from your data.
-  - For Claude there is also a guarded `run_sql` escape hatch.
+  - For remote providers there is also a guarded `run_sql` escape hatch (off by default for local ones).
 
 Details: [docs/architecture.md](docs/architecture.md).
 
 ## Privacy
 
-With `--provider ollama` nothing leaves your machine except the Pluggy sync itself. With Claude, the snapshot and
-the rows returned by tools are sent to Anthropic's API. Each tool result is capped at 100 rows, but `run_sql` (on by
-default for Claude) can select any column, including the full raw Pluggy record of a transaction. Use `--no-sql`
-to limit Claude to the curated tools. The local database
+With a local provider (`ollama` or `llamacpp`) nothing leaves your machine except the Pluggy sync itself. With any
+other provider, the snapshot and the rows returned by tools are sent to that provider's service, and the chat prints a
+notice saying so. Each tool result is capped at 100 rows, but `run_sql` (on by default for remote providers) can select
+any column, including the full raw Pluggy record of a transaction. Use `--no-sql` to limit the model to the curated
+tools. The local database
 lives at `~/.llmopenfinance/finance.duckdb` (change it with `--db` or `LLMOPENFINANCE_DB`).
 
 ## Development
@@ -210,9 +245,17 @@ lives at `~/.llmopenfinance/finance.duckdb` (change it with `--db` or `LLMOPENFI
 uv run ruff format . ; uv run ruff check . ; uv run pyrefly check ; uv run pytest
 ```
 
-The tests use synthetic Pluggy payloads, `httpx.MockTransport` and fake LLMs, so they never touch the network.
+The tests use synthetic Pluggy payloads, `httpx.MockTransport` and a llmrouter chat with a scripted backend, so they never touch the network.
 The coverage gate is 90%. See [AGENTS.md](AGENTS.md).
+
+## Author
+
+- **[Jorge Albuquerque](mailto:quantamentalguy@gmail.com)**, Ph.D.
+- GitHub: [fortalbrz/llmopenfinance](https://github.com/fortalbrz/llmopenfinance)
+- Companion project: [fortalbrz/llmrouter](https://github.com/fortalbrz/llmrouter) – the LLM layer, reusable in other projects
 
 ## License
 
 [MIT](LICENSE)
+
+The companion project [llmrouter](https://github.com/fortalbrz/llmrouter) is MIT-licensed too.
