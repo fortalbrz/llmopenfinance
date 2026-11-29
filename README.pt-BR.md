@@ -1,8 +1,12 @@
 # llm open finance
 
-Converse com os dados dos seus próprios bancos direto do terminal. O `llmopenfinance` é um chat de console com um assistente financeiro baseado em LLM
-(**Claude**, **ChatGPT/Codex**, **Gemini** — com chave de API ou login OAuth — ou um modelo local do **Ollama** / **llama.cpp**, tudo por meio do [llmrouter](https://github.com/fortalbrz/llmrouter)). Ele responde perguntas sobre suas contas, cartões de crédito, investimentos e
-empréstimos, usando dados obtidos pelo **Open Finance** brasileiro por meio da [Pluggy](https://pluggy.ai) e guardados em um banco **DuckDB** local.
+Converse com os dados dos seus próprios bancos direto do terminal. O `llmopenfinance` é um chat de com um assistente financeiro baseado em LLM
+(**Claude**, **Codex**, **Gemini** (sem API pagas, apenas com login OAuth) ou um modelo local do **Ollama** / **llama.cpp**, tudo por meio do [llmrouter](https://github.com/fortalbrz/llmrouter)). Ele responde perguntas sobre suas contas, cartões de crédito, investimentos e empréstimos, usando dados obtidos por:
+
+ - **Open Finance Brasil** via [Pluggy](https://pluggy.ai).
+ - **Open Finance Estados Unidos** via [Teller](https://teller.io/).
+
+As respostas são mantidas consistentes (sem alucinação) por um meio de SQL determinístico  local.
 
 - [[English docs](README.md)]
 
@@ -34,7 +38,9 @@ receber em inglês, veja [Idioma](#idioma)):
 - *Quanto ainda devo no empréstimo e qual é o CET?*
 
 
-## Conectando Bancos no Meu Pluggy e Gerando Tokens
+## Open Finance Brasil
+
+### Conectando Bancos Brasileiros (Open Finance Brasil) no Meu Pluggy e Gerando Tokens
 
 Antes de começar:
 1. Conectar suas contas bancárias via Open Finance no **Meu Pluggy** ( [meu.pluggy.ai](https://meu.pluggy.ai) ).
@@ -95,6 +101,10 @@ Para consumir os dados via API (ou integrar em ferramentas externas), você prec
 > - O `Client Secret` pode ser exibido **apenas uma vez** no momento da criação. Guarde-o em um local seguro (gerenciador de senhas ou arquivo `.env`). Se perdê-lo, você precisará rotacionar/gerar um novo no Dashboard.
 > - **Nunca** exponha o `Client Secret` em código front-end, aplicativos mobile ou repositórios públicos (GitHub).
 
+
+## Open Finance Estados Unidos
+
+  - TODO
 
 ## Início rápido
 
@@ -249,9 +259,10 @@ O limite mínimo de cobertura é de 90%. Veja [AGENTS.md](AGENTS.md).
 
 ## Autor
 
-- **[Jorge Albuquerque](mailto:quantamentalguy@gmail.com)**, Ph.D.
+- **[Jorge Albuquerque](mailto:quantamentalguy@gmail.com)**, Ph.D. [LinkedIn](https://www.linkedin.com/in/jorgealbuquerque) [X](https://x.com/quantamentalguy)
 - GitHub: [fortalbrz/llmopenfinance](https://github.com/fortalbrz/llmopenfinance)
 - Companion project: [fortalbrz/llmrouter](https://github.com/fortalbrz/llmrouter) (Camada de LLM, reutilizável em outros projetos)
+- Também confira o projeto [ollama2cpp](https://github.com/fortalbrz/ollama2cpp) para um migração simples e otimizada do servidor LLM local [Ollama](https://ollama.com/) para [llamma-cpp](https://llama-cpp.com/) (aumente a taxa de geração de tokens local com tunning)
 
 ## Licença
 
