@@ -262,7 +262,7 @@ The coverage gate is 90%. See [AGENTS.md](AGENTS.md).
 
 ## Author
 
-- **[Jorge Albuquerque](mailto:quantamentalguy@gmail.com)**, Ph.D. [LinkedIn](https://www.linkedin.com/in/jorgealbuquerque) [X](https://x.com/quantamentalguy)
+- **[Jorge Albuquerque](mailto:quantamentalguy@gmail.com)**, Ph.D. [[LinkedIn](https://www.linkedin.com/in/jorgealbuquerque)] [[X](https://x.com/quantamentalguy)]
 - GitHub: [fortalbrz/llmopenfinance](https://github.com/fortalbrz/llmopenfinance)
 - Companion project: [fortalbrz/llmrouter](https://github.com/fortalbrz/llmrouter) – the LLM layer, reusable in other projects
 - Also, check out the [ollama2cpp](https://github.com/fortalbrz/ollama2cpp) project for a simple and optimized migration from the local LLM server [ollama](https://ollama.com/) to [llama-cpp](https://llama-cpp.com/) (increase your local token generation rate by tunning algorithm).

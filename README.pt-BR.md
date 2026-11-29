@@ -259,7 +259,7 @@ O limite mínimo de cobertura é de 90%. Veja [AGENTS.md](AGENTS.md).
 
 ## Autor
 
-- **[Jorge Albuquerque](mailto:quantamentalguy@gmail.com)**, Ph.D. [LinkedIn](https://www.linkedin.com/in/jorgealbuquerque) [X](https://x.com/quantamentalguy)
+- **[Jorge Albuquerque](mailto:quantamentalguy@gmail.com)**, Ph.D. [[LinkedIn](https://www.linkedin.com/in/jorgealbuquerque)] [[X](https://x.com/quantamentalguy)]
 - GitHub: [fortalbrz/llmopenfinance](https://github.com/fortalbrz/llmopenfinance)
 - Companion project: [fortalbrz/llmrouter](https://github.com/fortalbrz/llmrouter) (Camada de LLM, reutilizável em outros projetos)
 - Também confira o projeto [ollama2cpp](https://github.com/fortalbrz/ollama2cpp) para um migração simples e otimizada do servidor LLM local [Ollama](https://ollama.com/) para [llamma-cpp](https://llama-cpp.com/) (aumente a taxa de geração de tokens local com tunning)
