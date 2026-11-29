@@ -13,6 +13,7 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 
+from llmopenfinance.chat import LLMError, is_local, model_label, provider_name
 from llmopenfinance.constants import ENV_PLUGGY_CLIENT_ID, ENV_PLUGGY_CLIENT_SECRET
 from llmopenfinance.i18n import t
 
@@ -51,7 +52,7 @@ class Factories:
     """Injected constructors for the external resources.
 
     Attributes:
-        llm: ``(provider, model, *, think)`` -> ``AbstractChat``.
+        llm: ``(provider, model)`` -> llmrouter ``BaseChat``.
         open_store: ``(*, read_only=False)`` -> ``FinanceStore``.
         pluggy_client: ``()`` -> ``PluggyClient``.
     """
@@ -66,11 +67,9 @@ class BuildOptions:
     """Assistant options chosen by the user.
 
     Attributes:
-        think: Enable Ollama thinking.
-        enable_sql: Expose ``run_sql`` (``None`` = on for Claude, off for Ollama).
+        enable_sql: Expose ``run_sql`` (``None`` = on for remote providers, off for local ones).
     """
 
-    think: bool
     enable_sql: bool | None
 
 
@@ -150,7 +149,7 @@ def build_assistant(
     factories: Factories,
     session: ChatSession,
     *,
-    provider: str,
+    provider: str | None,
     model: str,
     options: BuildOptions,
     notify: Callable[[Notice], None] | None = None,
@@ -160,9 +159,9 @@ def build_assistant(
     Args:
         factories: Resource factories (only ``llm`` is used).
         session: Chat session whose store backs the tools and the snapshot.
-        provider: ``claude`` or ``ollama``.
+        provider: A llmrouter provider name, or ``None``/``auto`` to let llmrouter choose.
         model: Model id (empty = provider default).
-        options: Thinking and ``run_sql`` choices.
+        options: The ``run_sql`` choice.
         notify: Optional callback receiving each notice as soon as it is created (so the "verifying" line can be
             shown before the possibly slow connection check); the notices are returned as well.
 
@@ -181,21 +180,23 @@ def build_assistant(
             notify(notice)
 
     try:
-        llm = factories.llm(provider, model, think=options.think)
-    except ValueError as exc:
+        llm = factories.llm(provider, model)
+    except (LLMError, ValueError) as exc:
         emit("error", str(exc))
+        emit("info", t("cli.llm.hint"))
         return AssistantBuild(assistant=None, notices=tuple(notices))
-    emit("info", t("cli.llm.verifying", provider=llm.provider, model=llm.model))
-    if not llm._verify_connection():
-        emit("error", t("cli.llm.unreachable", provider=llm.provider, model=llm.model))
-        if llm.provider == "ollama":
-            emit("info", t("cli.llm.ollama_hint", model=llm.model))
-        else:
-            emit("info", t("cli.llm.claude_hint"))
+    name, label = provider_name(llm), model_label(llm)
+    emit("info", t("cli.llm.verifying", provider=name, model=label))
+    if not llm.verify_connection():
+        emit("error", t("cli.llm.unreachable", provider=name, model=label))
+        if name == "ollama":
+            emit("info", t("cli.llm.ollama_hint", model=label))
+        emit("info", t("cli.llm.hint"))
         return AssistantBuild(assistant=None, notices=tuple(notices))
-    if llm.provider == "claude":
-        emit("dim", t("cli.llm.privacy"))
-    sql = options.enable_sql if options.enable_sql is not None else llm.provider == "claude"
+    local = is_local(llm)
+    if not local:
+        emit("dim", t("cli.llm.privacy", provider=name))
+    sql = options.enable_sql if options.enable_sql is not None else not local
     registry = ToolRegistry(session.connection, enable_sql=sql)
     return AssistantBuild(assistant=FinanceAssistant(llm, registry, session.snapshot), notices=tuple(notices))
 
@@ -236,7 +237,8 @@ def parse_command(text: str) -> str | None:
 
 
 def _history_notices(assistant: Any) -> tuple[Notice, ...]:
-    history = assistant.chat.get_history()
+    # llmrouter keeps the system prompt (instructions + financial snapshot) as the first history entry: not for display.
+    history = [msg for msg in assistant.chat.get_history() if msg["role"] != "system"]
     if not history:
         return (Notice("info", t("chat.history_empty")),)
     notices: list[Notice] = []

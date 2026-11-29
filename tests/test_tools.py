@@ -92,14 +92,24 @@ def registry(con):
     return ToolRegistry(lambda: con)
 
 
-def test_registry_specs_render_for_both_providers(registry):
+def test_registry_names_are_sorted(registry):
     assert "run_sql" in registry.names
     assert registry.names == sorted(registry.names)
-    anthropic = registry.anthropic_tools()
-    ollama = registry.ollama_tools()
-    assert {t["name"] for t in anthropic} == set(registry.names)
-    assert all("input_schema" in t for t in anthropic)
-    assert all(t["type"] == "function" and "parameters" in t["function"] for t in ollama)
+
+
+def test_spec_describe_renders_name_description_and_schema(registry):
+    spec = next(s for s in registry.specs if s.name == "query_transactions")
+    lines = spec.describe().split("\n")
+    assert lines[0] == "### query_transactions"
+    assert lines[1] == spec.description
+    label, _, schema = lines[2].partition(": ")
+    assert label == "Argumentos (JSON Schema)"
+    assert json.loads(schema) == dict(spec.parameters)  # compact, but lossless (accents kept, not escaped)
+
+
+def test_registry_describe_lists_every_tool_in_order(registry):
+    blocks = registry.describe().split("\n\n")
+    assert [block.split("\n")[0] for block in blocks] == [f"### {name}" for name in registry.names]
 
 
 def test_registry_without_sql(con):
@@ -328,9 +338,8 @@ def test_registry_uses_current_language(con, use_language: Callable[[str], None]
     assert en_descriptions["get_accounts"].startswith("Lists bank accounts and cards")
     assert pt_descriptions["get_accounts"].startswith("Lista contas bancárias")
     assert en_descriptions.keys() == pt_descriptions.keys()
-    assert [t["function"]["description"] for t in registry.ollama_tools()] == [
-        spec.description for spec in registry.specs
-    ]
+    assert all(spec.description in registry.describe() for spec in registry.specs)
+    assert "Arguments (JSON Schema)" in registry.describe()
 
 
 def test_registry_without_sql_uses_current_language(con, use_language: Callable[[str], None]):

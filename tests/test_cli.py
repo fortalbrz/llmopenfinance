@@ -1,5 +1,6 @@
 """End-to-end CLI tests with Typer's CliRunner, a fake Pluggy client and a scripted LLM."""
 
+import contextlib
 import io
 import logging
 import os
@@ -10,29 +11,21 @@ from collections.abc import Callable
 from typing import Any, ClassVar
 
 import pytest
+from llmrouter import ProviderUnavailableError, provider_names
 from rich.console import Console
 from typer.testing import CliRunner
 
 from llmopenfinance import __main__ as cli, __version__, ui
+from llmopenfinance.chat import provider_name
 from llmopenfinance.constants import ENV_LANG
 from llmopenfinance.i18n import reset_language, t
 from llmopenfinance.pluggy import PluggyError
 from llmopenfinance.store import FinanceStore
 from llmopenfinance.tools import ToolCall
 from tests.conftest import ITEM_ID, FakePluggy, populate
-from tests.test_agent import ScriptedChat, answer, tool_turn
+from tests.fakes import answer, fake_llm, tool_turn
 
 runner = CliRunner()
-
-
-class FakeLLM(ScriptedChat):
-    def __init__(self, turns, *, provider="claude", reachable=True):
-        super().__init__(turns)
-        self.provider = provider
-        self.reachable = reachable
-
-    def _verify_connection(self) -> bool:
-        return self.reachable
 
 
 @pytest.fixture
@@ -160,25 +153,25 @@ def test_status_empty(env):
 def test_ask_streams_answer_and_tool_status(env):
     seed(env)
     llm = use_llm(
-        env, FakeLLM([tool_turn(ToolCall("c", "detect_subscriptions", {"months": 6})), answer("Você assina Netflix.")])
+        env, fake_llm([tool_turn(ToolCall("c", "detect_subscriptions", {"months": 6})), answer("Você assina Netflix.")])
     )
     result = run(env, "ask", "Quais assinaturas eu tenho?")
     assert result.exit_code == 0, result.output
     assert "consultando detect_subscriptions(months=6)" in result.output
     assert "Você assina Netflix." in result.output
-    assert "Anthropic" in result.output  # privacy notice for Claude
-    assert "NETFLIX" in llm.system_message
-    assert "netflix" in llm.tool_results[0].content.lower()
+    assert "enviados ao serviço desse provedor" in result.output  # privacy notice for a remote provider
+    assert "NETFLIX" in llm.get_history()[0]["content"]
+    assert "netflix" in llm.user_messages[-1].lower()  # the tool result sent back to the model
 
 
 def test_ask_reports_llm_error(env):
     seed(env)
     from llmopenfinance.chat import LLMError
 
-    use_llm(env, FakeLLM([LLMError("sem crédito")], provider="ollama"))
+    use_llm(env, fake_llm([LLMError("sem crédito")], provider="ollama"))
     result = run(env, "ask", "x")
     assert "[erro] sem crédito" in result.output
-    assert "Anthropic" not in result.output
+    assert "enviados ao serviço desse provedor" not in result.output  # local provider: no privacy notice
     assert result.exit_code == 1  # regression: failed answers used to exit 0
 
 
@@ -196,7 +189,7 @@ def test_sync_reports_locked_database(env):
 
 def test_chat_sync_failure_is_reported(env):
     seed(env)
-    use_llm(env, FakeLLM([]))
+    use_llm(env, fake_llm([]))
     env["monkeypatch"].delenv("PLUGGY_PASSWORD")
     result = run(env, "chat", "--no-sync", input="/sync\nsair\n")
     assert "Sincronização falhou; usando os dados locais" in result.output
@@ -211,17 +204,17 @@ def test_status_and_list_work_while_another_reader_is_open(env):
 
 
 def test_ask_llm_unreachable(env):
-    use_llm(env, FakeLLM([], provider="ollama", reachable=False))
+    use_llm(env, fake_llm([], provider="ollama", reachable=False))
     result = run(env, "--provider", "ollama", "ask", "x")
     assert result.exit_code == 1
     assert "ollama serve" in result.output
-    use_llm(env, FakeLLM([], provider="claude", reachable=False))
-    assert "ANTHROPIC_API_KEY" in run(env, "ask", "x").output
+    use_llm(env, fake_llm([], provider="anthropic", reachable=False))
+    assert "llmrouter providers" in run(env, "ask", "x").output
 
 
 def test_ask_llm_misconfigured(env):
     def boom(*_a, **_k):
-        raise ValueError("ANTHROPIC_API_KEY environment variable is not set")
+        raise ProviderUnavailableError("anthropic: ANTHROPIC_API_KEY is not set")
 
     env["monkeypatch"].setattr(cli, "_llm", boom)
     result = run(env, "ask", "x")
@@ -231,14 +224,14 @@ def test_ask_llm_misconfigured(env):
 
 def test_ask_with_sync(env):
     run(env, "items", "add", ITEM_ID, "--no-verify")
-    use_llm(env, FakeLLM([answer("ok")]))
+    use_llm(env, fake_llm([answer("ok")]))
     result = run(env, "ask", "x", "--sync")
     assert "Sincronização concluída" in result.output
 
 
 def test_chat_session_commands(env):
     seed(env)
-    llm = use_llm(env, FakeLLM([answer("Resposta 1"), answer("Resposta 2")]))
+    llm = use_llm(env, fake_llm([answer("Resposta 1"), answer("Resposta 2")]))
     lines = ["Quanto gasto com delivery?", "", "/ajuda", "/resumo", "/historico", "/reset", "/historico", "oi", "sair"]
     result = run(env, "chat", "--no-sync", input="".join(f"{line}\n" for line in lines))
     assert result.exit_code == 0, result.output
@@ -250,12 +243,12 @@ def test_chat_session_commands(env):
     assert "(vazio)" in result.output
     assert "Resposta 2" in result.output
     assert "Até logo!" in result.output
-    assert llm.turns == []
+    assert llm.replies == []
 
 
 def test_chat_sync_command_and_eof(env):
     run(env, "items", "add", ITEM_ID, "--no-verify")
-    use_llm(env, FakeLLM([]))
+    use_llm(env, fake_llm([]))
     result = run(env, "chat", "--no-sync", input="/sync\n")
     assert "Ainda não há transações" in result.output
     assert "Dados atualizados; conversa reiniciada." in result.output
@@ -266,7 +259,7 @@ def test_chat_sync_command_and_eof(env):
 
 def test_default_command_is_chat_and_syncs(env):
     run(env, "items", "add", ITEM_ID, "--no-verify")
-    use_llm(env, FakeLLM([]))
+    use_llm(env, fake_llm([]))
     result = run(env, input="sair\n")
     assert result.exit_code == 0
     assert "Sincronização concluída" in result.output
@@ -276,7 +269,7 @@ def test_default_command_is_chat_and_syncs(env):
 def test_chat_without_credentials_uses_local_data(env):
     seed(env)
     env["monkeypatch"].delenv("PLUGGY_USERNAME")
-    use_llm(env, FakeLLM([]))
+    use_llm(env, fake_llm([]))
     result = run(env, "chat", input="q\n")
     assert "Credenciais Pluggy ausentes" in result.output
 
@@ -351,10 +344,13 @@ def test_real_factories(monkeypatch):
     monkeypatch.setenv("PLUGGY_PASSWORD", "secret")
     monkeypatch.setenv("ANTHROPIC_API_KEY", "k")
     assert cli._pluggy_client().__class__.__name__ == "PluggyClient"
-    assert cli._llm("claude", "").provider == "claude"
-    assert cli._llm("ollama", "m", think=True).think is True
+    assert provider_name(cli._llm("claude", "")) == "anthropic"  # llmrouter alias
+    llm = cli._llm("ollama", "m")
+    assert (provider_name(llm), llm.model) == ("ollama", "m")
+    monkeypatch.setenv("LLMROUTER_PROVIDER", "llamacpp")
+    assert provider_name(cli._llm("auto", "")) == "llamacpp"  # not chosen: llmrouter's own variable decides
 
-llmopenfinance
+
 def test_main_reconfigures_streams(monkeypatch):
     monkeypatch.setattr(sys, "argv", ["llmopenfinance", "ver"])
     with pytest.raises(SystemExit) as info:
@@ -402,9 +398,12 @@ def test_en_sync_downloads_and_reports(env, use_language: UseLanguage):
 
 
 def test_en_sync_messages_before_the_download(env, use_language: UseLanguage):
-    use_language("en")llmopenfinancellmopenfinance
+    use_language("en")
     no_items = run(env, "sync")
-    assert "No connections registered. Use 'llmopenfinance connect' or 'llmopenfinance items add <item-id>'." in no_items.output
+    assert (
+        "No connections registered. Use 'llmopenfinance connect' or 'llmopenfinance items add <item-id>'."
+        in no_items.output
+    )
     run(env, "items", "add", ITEM_ID, "--no-verify")
     env["pluggy"].fail["authenticate"] = PluggyError("unauthorized", 401)
     failed = run(env, "sync")
@@ -428,7 +427,7 @@ def test_en_sync_reports_locked_database(env, use_language: UseLanguage):
         raise duckdb.IOException("Could not set lock on file")
 
     env["monkeypatch"].setattr(cli, "_open_store", locked)
-    result = run(env, "sync")llmopenfinance
+    result = run(env, "sync")
     assert result.exit_code == 1
     assert "Local database in use by another llmopenfinance session (" in result.output
     assert "sync skipped." in result.output
@@ -457,7 +456,7 @@ def test_en_ask_error_prefix(env, use_language: UseLanguage):
 
     use_language("en")
     seed(env)
-    use_llm(env, FakeLLM([LLMError("no credit")], provider="ollama"))
+    use_llm(env, fake_llm([LLMError("no credit")], provider="ollama"))
     result = run(env, "ask", "x")
     assert "[error] no credit" in result.output
     assert "[erro]" not in result.output
@@ -469,7 +468,9 @@ def test_en_ask_streams_answer_and_tool_status(env, use_language: UseLanguage):
     seed(env)
     use_llm(
         env,
-        FakeLLM([tool_turn(ToolCall("c", "detect_subscriptions", {"months": 6})), answer("You subscribe to Netflix.")]),
+        fake_llm(
+            [tool_turn(ToolCall("c", "detect_subscriptions", {"months": 6})), answer("You subscribe to Netflix.")]
+        ),
     )
     result = run(env, "ask", "Which subscriptions do I have?")
     assert result.exit_code == 0, result.output
@@ -479,36 +480,39 @@ def test_en_ask_streams_answer_and_tool_status(env, use_language: UseLanguage):
     assert "consultando" not in result.output
 
 
-def test_en_privacy_notice_for_claude(env, use_language: UseLanguage):
+def test_en_privacy_notice_for_remote_providers(env, use_language: UseLanguage):
     use_language("en")
     seed(env)
-    use_llm(env, FakeLLM([answer("ok")], provider="claude"))
+    use_llm(env, fake_llm([answer("ok")], provider="anthropic"))
     result = run(env, "ask", "x")
-    assert "Checking connection to claude" in result.output
+    assert "Checking connection to anthropic" in result.output
     assert (
-        "Notice: with Claude, the financial summary and the query results are sent to Anthropic's API. "
-        "Use --provider ollama to keep everything local." in result.output
+        "Notice: with anthropic, the financial summary and the query results are sent to that provider's service. "
+        "Use --provider ollama (or llamacpp) to keep everything local." in result.output
     )
     assert "Aviso" not in result.output
-    use_llm(env, FakeLLM([answer("ok")], provider="ollama"))
-    assert "Anthropic" not in run(env, "--provider", "ollama", "ask", "x").output
+    use_llm(env, fake_llm([answer("ok")], provider="ollama"))
+    assert "that provider's service" not in run(env, "--provider", "ollama", "ask", "x").output
 
 
 def test_en_llm_unreachable_and_misconfigured(env, use_language: UseLanguage):
     use_language("en")
-    use_llm(env, FakeLLM([], provider="ollama", reachable=False))
+    use_llm(env, fake_llm([], provider="ollama", reachable=False))
     result = run(env, "--provider", "ollama", "ask", "x")
     assert result.exit_code == 1
     assert "Could not connect to ollama /" in result.output
     assert "Run: ollama serve  and  ollama pull" in result.output
-    use_llm(env, FakeLLM([], provider="claude", reachable=False))
-    assert "Check ANTHROPIC_API_KEY and the model name." in run(env, "ask", "x").output
+    use_llm(env, fake_llm([], provider="anthropic", reachable=False))
+    assert (
+        "Run 'llmrouter providers' to see what each provider needs, or pick another with --provider."
+        in run(env, "ask", "x").output
+    )
 
 
 def test_en_chat_session_commands(env, use_language: UseLanguage):
     use_language("en")
     seed(env)
-    llm = use_llm(env, FakeLLM([answer("Answer 1"), answer("Answer 2")]))
+    llm = use_llm(env, fake_llm([answer("Answer 1"), answer("Answer 2")]))
     lines = [
         "How much do I spend on delivery?",
         "",
@@ -532,13 +536,13 @@ def test_en_chat_session_commands(env, use_language: UseLanguage):
     assert "Answer 2" in result.output
     assert "Goodbye!" in result.output
     assert "Até logo" not in result.output
-    assert llm.turns == []
+    assert llm.replies == []
 
 
 def test_en_chat_sync_command_and_eof(env, use_language: UseLanguage):
     use_language("en")
     run(env, "items", "add", ITEM_ID, "--no-verify")
-    use_llm(env, FakeLLM([]))llmopenfinance
+    use_llm(env, fake_llm([]))
     result = run(env, "chat", "--no-sync", input="/sync\n")
     assert "No local transactions yet. Connect an account with 'llmopenfinance connect'" in result.output
     assert "Data updated; conversation reset." in result.output
@@ -548,7 +552,7 @@ def test_en_chat_sync_command_and_eof(env, use_language: UseLanguage):
 def test_en_chat_sync_failure_is_reported(env, use_language: UseLanguage):
     use_language("en")
     seed(env)
-    use_llm(env, FakeLLM([]))
+    use_llm(env, fake_llm([]))
     env["monkeypatch"].delenv("PLUGGY_PASSWORD")
     result = run(env, "chat", "--no-sync", input="/sync\nexit\n")
     assert "Sync failed; using the local data (conversation reset)." in result.output
@@ -559,7 +563,7 @@ def test_en_chat_without_credentials_uses_local_data(env, use_language: UseLangu
     use_language("en")
     seed(env)
     env["monkeypatch"].delenv("PLUGGY_USERNAME")
-    use_llm(env, FakeLLM([]))
+    use_llm(env, fake_llm([]))
     result = run(env, "chat", input="q\n")
     assert "Pluggy credentials missing — using local data only." in result.output
 
@@ -642,7 +646,7 @@ COMMAND_ALIASES = [
 def test_chat_aliases_accepted_in_any_language(env, use_language: UseLanguage, language, command, expected):
     use_language(language)
     seed(env)
-    use_llm(env, FakeLLM([]))  # any line that reached the assistant would fail: there is no scripted turn
+    use_llm(env, fake_llm([]))  # any line that reached the assistant would fail: there is no scripted turn
     result = run(env, "chat", "--no-sync", input=f"{command}\nsair\n")
     assert result.exit_code == 0, result.output
     assert expected in result.output
@@ -655,7 +659,7 @@ def test_chat_aliases_accepted_in_any_language(env, use_language: UseLanguage, l
 def test_exit_aliases_accepted_in_any_language(env, use_language: UseLanguage, language, alias):
     use_language(language)
     seed(env)
-    use_llm(env, FakeLLM([]))
+    use_llm(env, fake_llm([]))
     # The second line must never be read: had the alias not ended the session, it would reach the assistant.
     result = run(env, "chat", "--no-sync", input=f"{alias}\nthis line must not be read\n")
     assert result.exit_code == 0, result.output
@@ -676,7 +680,7 @@ def test_help_text_first_line_names_the_current_language_forms(use_language: Use
 
 def test_help_option_texts_come_from_the_catalog():
     assert "Assistente financeiro no terminal" in runner.invoke(cli.app, ["--help"]).output
-    assert "Provedor de IA: claude | ollama" in runner.invoke(cli.app, ["--help"]).output
+    assert "Provedor de LLM (llmrouter): auto |" in runner.invoke(cli.app, ["--help"]).output
     sync_help = runner.invoke(cli.app, ["sync", "--help"]).output
     assert "Sincroniza contas, transações, faturas" in sync_help
     assert "Baixar tudo mesmo sem alterações" in sync_help
@@ -757,14 +761,17 @@ PT_GOLDEN: list[tuple[str, dict[str, object], str]] = [
     ("cli.app.help", {}, "Assistente financeiro no terminal — converse com seus dados de Open Finance (Pluggy)."),
     ("cli.items.help", {}, "Gerencia as conexões (itens) Pluggy sincronizadas."),
     ("cli.option.verbose", {}, "Saída detalhada (logs INFO)"),
-    ("cli.option.provider", {}, "Provedor de IA: claude | ollama"),
+    (
+        "cli.option.provider",
+        {"providers": "auto | x"},
+        "Provedor de LLM (llmrouter): auto | x. Padrão: detecção automática",
+    ),
     ("cli.option.model", {}, "Modelo (vazio = padrão do provedor)"),
     ("cli.option.db", {}, "Arquivo DuckDB local"),
     ("cli.option.version", {}, "Mostra a versão"),
     ("cli.chat.help", {}, "Conversa interativa com o assistente financeiro (comando padrão)."),
     ("cli.chat.sync", {}, "Sincronizar antes de conversar"),
-    ("cli.chat.think", {}, "Ativa o raciocínio (thinking) no Ollama"),
-    ("cli.chat.sql", {}, "Permite a ferramenta run_sql (padrão: só no Claude)"),
+    ("cli.chat.sql", {}, "Permite a ferramenta run_sql (padrão: só em provedores remotos)"),
     ("cli.ask.help", {}, "Faz uma pergunta única e sai."),
     ("cli.ask.question", {}, "Pergunta"),
     ("cli.ask.sync", {}, "Sincronizar antes"),
@@ -790,12 +797,12 @@ PT_GOLDEN: list[tuple[str, dict[str, object], str]] = [
         "Defina PLUGGY_USERNAME (clientId) e PLUGGY_PASSWORD (clientSecret) da sua aplicação em dashboard.pluggy.ai.",
     ),
     (
-        "cli.sync.db_locked",llmopenfinance
+        "cli.sync.db_locked",
         {"error": "lock"},
         "Banco local em uso por outra sessão do llmopenfinance (lock); sincronização ignorada.",
     ),
     (
-        "cli.sync.no_items",llmopenfinancellmopenfinance
+        "cli.sync.no_items",
         {},
         "Nenhuma conexão registrada. Use 'llmopenfinance connect' ou 'llmopenfinance items add <item-id>'.",
     ),
@@ -806,13 +813,17 @@ PT_GOLDEN: list[tuple[str, dict[str, object], str]] = [
     ("cli.llm.verifying", {"provider": "claude", "model": "m"}, "Verificando conexão com claude (m)…"),
     ("cli.llm.unreachable", {"provider": "claude", "model": "m"}, "Não foi possível conectar a claude / m."),
     ("cli.llm.ollama_hint", {"model": "m"}, "Rode: ollama serve  e  ollama pull m"),
-    ("cli.llm.claude_hint", {}, "Verifique ANTHROPIC_API_KEY e o nome do modelo."),
+    (
+        "cli.llm.hint",
+        {},
+        "Rode 'llmrouter providers' para ver o que cada provedor exige, ou escolha outro com --provider.",
+    ),
     (
         "cli.llm.privacy",
-        {},
+        {"provider": "anthropic"},
         (
-            "Aviso: com Claude, o resumo financeiro e os resultados das consultas são enviados à API da Anthropic. "
-            "Use --provider ollama para manter tudo local."
+            "Aviso: com anthropic, o resumo financeiro e os resultados das consultas são enviados ao serviço desse "
+            "provedor. Use --provider ollama (ou llamacpp) para manter tudo local."
         ),
     ),
     ("cli.status.database", {"path": "x.duckdb"}, "Banco local: x.duckdb"),
@@ -843,8 +854,8 @@ PT_GOLDEN: list[tuple[str, dict[str, object], str]] = [
     ("chat.ready", {}, "Assistente financeiro pronto."),
     (
         "chat.no_transactions",
-        {},llmopenfinance
-        (llmopenfinancellmopenfinance
+        {},
+        (
             "Ainda não há transações locais. Conecte uma conta com 'llmopenfinance connect' ou "
             "'llmopenfinance items add <item-id>' e rode 'llmopenfinance sync'."
         ),
@@ -943,7 +954,7 @@ def test_help_en():
 def test_ask_output_has_no_ansi(env):
     seed(env)
     use_llm(
-        env, FakeLLM([tool_turn(ToolCall("c", "detect_subscriptions", {"months": 6})), answer("Você assina Netflix.")])
+        env, fake_llm([tool_turn(ToolCall("c", "detect_subscriptions", {"months": 6})), answer("Você assina Netflix.")])
     )
     result = run(env, "ask", "Quais assinaturas eu tenho?")
     assert result.exit_code == 0, result.output
@@ -955,7 +966,7 @@ def test_ask_output_has_no_ansi(env):
 def test_output_has_no_ansi_even_when_the_runner_forces_colour(env):
     # CliRunner(color=True) made the old typer.secho emit ANSI; every ``ui`` helper decides from the terminal itself.
     seed(env)
-    use_llm(env, FakeLLM([answer("Você assina Netflix.")]))
+    use_llm(env, fake_llm([answer("Você assina Netflix.")]))
     argv = ["--db", env["db"], "ask", "x"]
     for args in (argv, ["--db", env["db"], "status"], ["--db", env["db"], "items", "list"]):
         result = runner.invoke(cli.app, args, color=True)
@@ -1032,9 +1043,9 @@ def test_status_without_connections_on_a_terminal_has_no_items_table(env, monkey
 
 def test_chat_shows_banner_with_language(env):
     seed(env)
-    use_llm(ellmopenfinanceLM([], provider="ollama"))
+    use_llm(env, fake_llm([], provider="ollama"))
     output = run(env, "chat", "--no-sync", input="sair\n").output
-    assert f"llmopenfinance {__versillmopenfinance output
+    assert f"llmopenfinance {__version__}" in output
     assert "Provedor: ollama, Modelo: fake-model, Idioma: pt-BR" in output
     banner_at = output.index(f"llmopenfinance {__version__}")
     assert banner_at < output.index("Assistente financeiro pronto.")
@@ -1044,18 +1055,18 @@ def test_chat_shows_banner_with_language(env):
 def test_chat_banner_follows_the_language(env, use_language: UseLanguage):
     use_language("en")
     seed(env)
-    use_llm(env, FakeLLM([], provider="claude"))
+    use_llm(env, fake_llm([], provider="anthropic"))
     output = run(env, "chat", "--no-sync", input="exit\n").output
-    assert "Provider: claude, Model: fake-model, Language: en" in output
+    assert "Provider: anthropic, Model: fake-model, Language: en" in output
     assert "Provedor" not in output
 
 
 def test_chat_banner_is_a_panel_on_a_terminal(env, monkeypatch):
     seed(env)
-    use_llm(env, FakeLLM([], provider="ollama"))
+    use_llm(env, fake_llm([], provider="ollama"))
     buffer = forced_terminal(monkeypatch, 80)
     assert run(env, "chat", "--no-sync", input="sair\n").exit_code == 0
-    out = ANSllmopenfinance buffer.getvalue())
+    out = ANSI.sub("", buffer.getvalue())
     assert "╭" in out
     assert f"llmopenfinance {__version__}" in out
     for text in ("Provedor", "ollama", "Modelo", "fake-model", "Idioma", "pt-BR"):
@@ -1070,8 +1081,8 @@ def test_chat_banner_is_a_panel_on_a_terminal(env, monkeypatch):
 )
 def test_banner_not_shown_for_ask_and_status(env, args):
     seed(env)
-    use_llm(env, FakeLLM([answer("ok")]))
-    env["monkllmopenfinance.delenv("PLUGGY_USERNAME")  # ``sync`` and ``connect`` stop at once, which is all that matters
+    use_llm(env, fake_llm([answer("ok")]))
+    env["monkeypatch"].delenv("PLUGGY_USERNAME")  # ``sync`` and ``connect`` stop at once, which is all that matters
     output = run(env, *args).output
     assert f"llmopenfinance {__version__}" not in output
     assert "Provedor:" not in output
@@ -1080,7 +1091,7 @@ def test_banner_not_shown_for_ask_and_status(env, args):
 
 def test_chat_prompt_label_is_styled_on_a_terminal(env, monkeypatch):
     seed(env)
-    use_llm(env, FakeLLM([]))
+    use_llm(env, fake_llm([]))
     labels: list[str] = []
 
     def fake_prompt(label):
@@ -1097,7 +1108,7 @@ def test_chat_prompt_label_is_styled_on_a_terminal(env, monkeypatch):
 
 def test_chat_prompt_label_is_plain_off_a_terminal(env, monkeypatch):
     seed(env)
-    use_llm(env, FakeLLM([]))
+    use_llm(env, fake_llm([]))
     labels: list[str] = []
 
     def fake_prompt(label):
@@ -1129,11 +1140,18 @@ TOKEN_URL = re.compile(r"http://[\w.\[\]:]+/\?token=([\w-]+)")
 
 
 class Served:
-    """Records the ``waitress.serve`` call; ``error`` is raised instead of serving."""
+    """Records the ``waitress.serve`` call (``error`` is raised instead of serving) and the address checks."""
 
     def __init__(self) -> None:
         self.calls: list[tuple[Any, dict[str, Any]]] = []
         self.error: BaseException | None = None
+        self.checked: list[tuple[str, int]] = []
+        self.check_error: OSError | None = None
+
+    def check(self, host, port):
+        self.checked.append((host, port))
+        if self.check_error is not None:
+            raise self.check_error
 
     def __call__(self, app, **kwargs):
         self.calls.append((app, kwargs))
@@ -1145,8 +1163,11 @@ class Served:
 def served(monkeypatch) -> Served:
     import waitress
 
+    from llmopenfinance import web
+
     recorder = Served()
     monkeypatch.setattr(waitress, "serve", recorder)
+    monkeypatch.setattr(web, "check_address", recorder.check)  # hermetic: no real socket is probed
     return recorder
 
 
@@ -1160,7 +1181,7 @@ def browser(monkeypatch) -> list[str]:
 @pytest.fixture
 def server_env(env, served, browser):
     seed(env)
-    use_llm(env, FakeLLM([]))
+    use_llm(env, fake_llm([]))
     return env
 
 
@@ -1223,7 +1244,7 @@ def test_server_missing_extra(server_env, served, monkeypatch):
 
 def test_server_llm_unreachable_exits_1(env, served, browser):
     seed(env)
-    use_llm(env, FakeLLM([], provider="ollama", reachable=False))
+    use_llm(env, fake_llm([], provider="ollama", reachable=False))
     result = run(env, "--provider", "ollama", "server", "--no-sync")
     assert result.exit_code == 1
     assert "ollama serve" in result.output
@@ -1235,7 +1256,7 @@ def test_server_llm_misconfigured_exits_1(env, served):
     seed(env)
 
     def boom(*_a, **_k):
-        raise ValueError("ANTHROPIC_API_KEY environment variable is not set")
+        raise ProviderUnavailableError("anthropic: ANTHROPIC_API_KEY is not set")
 
     env["monkeypatch"].setattr(cli, "_llm", boom)
     result = run(env, "server", "--no-sync")
@@ -1253,6 +1274,7 @@ def test_server_port_in_use_is_clean(server_env, served):
     assert len(lines) == 1
     assert "127.0.0.1" in lines[0]
     assert "8123" in lines[0]
+    assert served.checked[0] == ("127.0.0.1", 8123)  # the pre-check passed; the race still ends cleanly
 
 
 def test_server_non_loopback_warning(server_env, served):
@@ -1279,10 +1301,63 @@ def test_server_specific_non_loopback_host_warns_without_wildcard_text(server_en
     assert "somente o token" not in result.output
 
 
-def test_server_ipv6_hosts_are_bracketed_in_the_url(server_env):
-    assert "http://[::1]:8000/?token=" in run(server_env, "server", "--no-sync", "--host", "::1").output
-    wildcard = run(server_env, "server", "--no-sync", "--host", "::").output
-    assert "http://127.0.0.1:8000/?token=" in wildcard
+@pytest.mark.parametrize(
+    ("host", "shown"),
+    [
+        ("::1", "[::1]"),
+        ("[::1]", "[::1]"),  # brackets are accepted and not doubled
+        ("::", "[::1]"),  # Waitress binds `::` IPv6-only, so 127.0.0.1 would not reach it
+        ("0.0.0.0", "127.0.0.1"),
+        ("127.0.0.2", "127.0.0.2"),
+    ],
+)
+def test_server_url_host_per_bind(server_env, served, host, shown):
+    result = run(server_env, "server", "--no-sync", "--host", host)
+    assert result.exit_code == 0, result.output
+    assert f"http://{shown}:8000/?token=" in result.output
+    assert "[[" not in result.output
+    assert served.checked[0] == (host.strip("[]"), 8000)  # serve() checks again, as the race guard
+    assert served.calls[0][1]["host"] == host.strip("[]")  # Waitress gets the bare address
+
+
+@pytest.mark.parametrize("host", ["127.0.0.2", "[::1]", "LOCALHOST"])
+def test_server_loopback_variants_have_no_warning(server_env, host):
+    result = run(server_env, "server", "--no-sync", "--host", host)
+    assert result.exit_code == 0, result.output
+    assert "HTTP" not in result.output
+
+
+def test_server_ipv6_wildcard_warns(server_env):
+    result = run(server_env, "server", "--no-sync", "--host", "::")
+    assert "somente o token" in result.output
+    assert "HTTP" in result.output
+
+
+def test_server_missing_waitress(server_env, served, browser, monkeypatch):
+    run(server_env, "items", "add", ITEM_ID, "--no-verify")
+    monkeypatch.setitem(sys.modules, "waitress", None)
+    result = run(server_env, "server")  # sync is on: it must not even start
+    assert result.exit_code == 1
+    assert "--extra web" in result.output
+    assert "Traceback" not in result.output
+    assert "?token=" not in result.output
+    assert server_env["pluggy"].calls == []
+    assert browser == []
+    assert served.calls == []
+
+
+def test_server_bind_failure_announces_nothing(server_env, served, browser):
+    served.check_error = OSError("Address already in use")
+    result = run(server_env, "server", "--no-sync", "--port", "8123")
+    assert result.exit_code == 1
+    assert "?token=" not in result.output  # no URL: the user must not be sent to another server's page
+    assert "http://" not in result.output
+    assert browser == []
+    assert served.calls == []
+    assert "Traceback" not in result.output
+    lines = [line for line in result.output.splitlines() if "Address already in use" in line]
+    assert len(lines) == 1
+    assert "127.0.0.1:8123" in lines[0]
 
 
 def test_server_syncs_before_serving(server_env, served):
@@ -1298,7 +1373,7 @@ def test_server_syncs_before_serving(server_env, served):
 
 
 def test_server_warns_about_empty_store(env, served):
-    use_llm(env, FakeLLM([]))
+    use_llm(env, fake_llm([]))
     result = run(env, "server", "--no-sync", "--no-browser")
     assert result.exit_code == 0, result.output
     assert "Ainda não há transações" in result.output
@@ -1339,6 +1414,36 @@ def test_server_context_failure_is_clean(server_env, served, monkeypatch):
     assert served.calls == []
 
 
+@contextlib.contextmanager
+def fresh_root_logging():
+    """Let the CLI's own ``logging.basicConfig`` run: pytest's root handlers would turn it into a no-op."""
+    root = logging.getLogger()
+    handlers, level = root.handlers[:], root.level
+    root.handlers[:] = []
+    try:
+        yield
+    finally:
+        root.handlers[:] = handlers
+        root.setLevel(level)
+
+
+@pytest.mark.parametrize(("flags", "traceback"), [([], False), (["--verbose"], True)])
+def test_server_context_failure_traceback_only_with_verbose(server_env, served, monkeypatch, flags, traceback):
+    from llmopenfinance import web
+
+    def boom(**_kwargs):
+        raise RuntimeError("store-exploded")
+
+    monkeypatch.setattr(web, "WebContext", boom)
+    with fresh_root_logging():
+        result = runner.invoke(cli.app, [*flags, "--db", server_env["db"], "server", "--no-sync"])
+    assert result.exit_code == 1
+    assert ("Traceback" in result.output) is traceback
+    assert "Could not build the web context (RuntimeError)" in result.output  # the one ERROR record: type name only
+    assert "store-exploded" in result.output
+    assert served.calls == []
+
+
 def test_server_token_not_logged(server_env, served, caplog):
     run(server_env, "items", "add", ITEM_ID, "--no-verify")
     caplog.set_level(logging.DEBUG)
@@ -1368,7 +1473,7 @@ def test_server_in_help_chat_panel():
     panels = help_panels(runner.invoke(cli.app, ["--help"]).output)
     assert re.search(r"^│ server\s", panels[t("cli.panel.chat")], flags=re.MULTILINE)
     help_text = runner.invoke(cli.app, ["server", "--help"]).output
-    for option in ("--host", "--port", "--threads", "--no-browser", "--no-sync", "--think", "--no-sql"):
+    for option in ("--host", "--port", "--threads", "--no-browser", "--no-sync", "--no-sql"):
         assert option in help_text
 
 
@@ -1409,6 +1514,117 @@ def test_server_closes_session(server_env, served, monkeypatch, path):
     elif path == "context":
         monkeypatch.setattr(web, "WebContext", boom)
     elif path == "llm":
-        use_llm(server_env, FakeLLM([], reachable=False))
+        use_llm(server_env, fake_llm([], reachable=False))
     run(server_env, "server", "--no-sync")
     assert [session.closed for session in SpySession.instances] == [1]
+
+
+# ---------------------------------------------------------------------------
+# --provider / --model: the llmrouter provider selection
+# ---------------------------------------------------------------------------
+
+
+def record_llm_args(env, **fake_kwargs):
+    """Replace the LLM factory by one that records ``(provider, model)`` and returns a fake chat."""
+    calls: list[tuple[Any, Any]] = []
+
+    def factory(provider, model):
+        calls.append((provider, model))
+        return fake_llm([answer("ok")], **fake_kwargs)
+
+    env["monkeypatch"].setattr(cli, "_llm", factory)
+    return calls
+
+
+def test_provider_defaults_to_auto_detection(env):
+    seed(env)
+    calls = record_llm_args(env)
+    assert run(env, "ask", "x").exit_code == 0
+    assert calls == [("auto", "")]
+
+
+@pytest.mark.parametrize("provider", ["ollama", "claude-agent-login", "llamacpp", "claude", "Gemini", "llama.cpp"])
+def test_provider_option_accepts_llmrouter_names_and_aliases(env, provider: str):
+    seed(env)
+    calls = record_llm_args(env)
+    assert run(env, "--provider", provider, "--model", "m1", "ask", "x").exit_code == 0
+    assert calls == [(provider, "m1")]  # passed through untouched: llmrouter resolves the alias
+
+
+def test_provider_short_option(env):
+    seed(env)
+    calls = record_llm_args(env)
+    assert run(env, "-p", "codex", "-m", "gpt-x", "ask", "x").exit_code == 0
+    assert calls == [("codex", "gpt-x")]
+
+
+def test_provider_from_the_environment(env):
+    seed(env)
+    calls = record_llm_args(env)
+    env["monkeypatch"].setenv("LLMOPENFINANCE_PROVIDER", "ollama")
+    assert run(env, "ask", "x").exit_code == 0
+    assert calls == [("ollama", "")]
+    assert run(env, "--provider", "codex", "ask", "x").exit_code == 0  # the option wins over the variable
+    assert calls[-1] == ("codex", "")
+
+
+@pytest.mark.parametrize("args", [("ask", "x"), ("chat", "--no-sync"), ("server", "--no-sync"), ("status",)])
+def test_provider_is_validated_before_any_command_runs(env, args):
+    calls = record_llm_args(env)
+    result = run(env, "--provider", "nope", *args)
+    assert result.exit_code == 2
+    assert "Provedor desconhecido 'nope'" in result.output
+    assert "ollama" in result.output  # the valid names are listed
+    assert "Traceback" not in result.output
+    assert calls == []
+
+
+def test_unknown_provider_in_the_environment_is_rejected(env):
+    calls = record_llm_args(env)
+    env["monkeypatch"].setenv("LLMOPENFINANCE_PROVIDER", "nope")
+    result = run(env, "ask", "x")
+    assert result.exit_code == 2
+    assert "nope" in result.output
+    assert calls == []
+
+
+def test_unknown_provider_message_in_english(env, use_language: UseLanguage):
+    use_language("en")
+    result = run(env, "--provider", "nope", "ask", "x")
+    assert result.exit_code == 2
+    assert "Unknown provider 'nope'. Use one of: auto | " in result.output
+
+
+@pytest.mark.parametrize("auto", ["auto", "AUTO", ""])
+def test_auto_provider_is_always_accepted(env, auto: str):
+    seed(env)
+    calls = record_llm_args(env)
+    assert run(env, "--provider", auto, "ask", "x").exit_code == 0
+    assert calls == [(auto, "")]
+
+
+def test_provider_list_matches_llmrouter():
+    assert cli._PROVIDERS.split(" | ") == ["auto", *provider_names()]
+    assert set(provider_names()) >= {"anthropic", "claude-agent-login", "gemini", "codex", "ollama", "llamacpp"}
+
+
+def test_provider_help_lists_the_llmrouter_providers():
+    output = runner.invoke(cli.app, ["--help"]).output
+    assert "--provider" in output
+    for name in ("auto", "ollama", "llamacpp", "gemini", "codex"):
+        assert name in output
+
+
+def test_banner_shows_the_llmrouter_provider_and_model(env):
+    seed(env)
+    use_llm(env, fake_llm([], provider="anthropic"))
+    output = run(env, "--provider", "claude", "chat", "--no-sync", input="sair\n").output
+    assert "Provedor: anthropic, Modelo: fake-model, Idioma: pt-BR" in output
+
+
+def test_banner_model_falls_back_to_default(env):
+    seed(env)
+    llm = use_llm(env, fake_llm([], provider="ollama"))
+    llm.model = ""
+    output = run(env, "chat", "--no-sync", input="sair\n").output
+    assert "Modelo: default" in output

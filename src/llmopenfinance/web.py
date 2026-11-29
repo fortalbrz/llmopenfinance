@@ -27,6 +27,7 @@ lock until the sync has finished and the read-only store has been reopened (:fun
 
 from __future__ import annotations
 
+import ipaddress
 import logging
 import os
 import queue
@@ -59,10 +60,15 @@ __all__ = [
     "COOKIE_NAME",
     "MAX_CONTENT_LENGTH",
     "WebContext",
+    "check_address",
     "create_app",
     "host_allowed",
+    "is_loopback_host",
+    "is_wildcard_host",
     "new_token",
+    "normalize_host",
     "serve",
+    "server_url",
     "ui_strings",
 ]
 
@@ -73,7 +79,6 @@ MAX_CONTENT_LENGTH = 64 * 1024
 # Waitress buffers a whole request body before the app can answer 413 (its default limit is 1 GiB): cap it just above.
 _WAITRESS_BODY_LIMIT = MAX_CONTENT_LENGTH + 4096
 _LOOPBACK_NAMES = ("localhost", "127.0.0.1", "[::1]")
-_WILDCARD_HOSTS = frozenset({"0.0.0.0", "::"})
 _DEFAULT_HTTP_PORT = 80
 # Commands served by POST /api/command; ``sync`` streams through its own route and ``exit`` means nothing here.
 _WEB_COMMANDS = frozenset({"help", "summary", "reset", "history"})
@@ -89,6 +94,79 @@ def new_token() -> str:
         str: A random URL-safe token (32 characters).
     """
     return secrets.token_urlsafe(24)
+
+
+def normalize_host(host: str) -> str:
+    """Clean a ``--host`` value: surrounding blanks and the brackets of an IPv6 literal (``[::1]``) are dropped.
+
+    Args:
+        host: The raw value.
+
+    Returns:
+        str: The host as sockets and Waitress want it.
+    """
+    return host.strip().removeprefix("[").removesuffix("]")
+
+
+def _host_address(host: str) -> ipaddress.IPv4Address | ipaddress.IPv6Address | None:
+    """Parse a host as an IP address.
+
+    Args:
+        host: A host name or address, with or without brackets.
+
+    Returns:
+        IPv4Address | IPv6Address | None: The address, or ``None`` for a name.
+    """
+    try:
+        return ipaddress.ip_address(normalize_host(host))
+    except ValueError:
+        return None
+
+
+def is_wildcard_host(host: str) -> bool:
+    """Tell whether a bind host accepts connections on every address (``0.0.0.0``, ``::``).
+
+    Args:
+        host: The ``--host`` value.
+
+    Returns:
+        bool: ``True`` for an unspecified address.
+    """
+    address = _host_address(host)
+    return address is not None and address.is_unspecified
+
+
+def is_loopback_host(host: str) -> bool:
+    """Tell whether a bind host is reachable from this computer only (``localhost`` or any loopback address).
+
+    Args:
+        host: The ``--host`` value.
+
+    Returns:
+        bool: ``True`` for ``localhost``, ``127.0.0.0/8`` and ``::1``.
+    """
+    address = _host_address(host)
+    if address is None:
+        return normalize_host(host).lower() == "localhost"
+    return address.is_loopback
+
+
+def server_url(host: str, port: int, token: str) -> str:
+    """Build the URL to open: a wildcard bind is reached through the loopback address of its own family.
+
+    Args:
+        host: The ``--host`` value.
+        port: The port.
+        token: The per-launch token.
+
+    Returns:
+        str: ``http://<host>:<port>/?token=<token>``, IPv6 literals in brackets.
+    """
+    shown = normalize_host(host)
+    address = _host_address(shown)
+    if address is not None and address.is_unspecified:
+        shown = "::1" if address.version == 6 else "127.0.0.1"  # Waitress binds `::` IPv6-only
+    return f"http://{f'[{shown}]' if ':' in shown else shown}:{port}/?token={token}"
 
 
 def host_allowed(host_header: str, bound_host: str, port: int) -> bool:
@@ -111,7 +189,7 @@ def host_allowed(host_header: str, bound_host: str, port: int) -> bool:
     if not host:
         return False
     bound = bound_host.strip().lower()
-    if bound in _WILDCARD_HOSTS:
+    if is_wildcard_host(bound):
         return True
     if ":" in bound and not bound.startswith("["):
         bound = f"[{bound}]"
@@ -563,26 +641,35 @@ def create_app(ctx: WebContext) -> Flask:
     return app
 
 
-def _ensure_bindable(host: str, port: int) -> None:
-    """Fail with ``OSError`` when something already listens on ``host:port``.
+def check_address(host: str, port: int) -> None:
+    """Fail with ``OSError`` when ``host:port`` cannot be bound, before anything is announced.
 
-    Waitress sets ``SO_REUSEADDR`` before it binds. On Windows that lets a second process share a port that is already
-    in use, so a second server would start silently and some requests would reach the wrong one. A probe socket without
-    the option is refused there. On other systems ``SO_REUSEADDR`` only tolerates lingering connections, so the probe
-    sets it as Waitress does and is refused only by a live listener. The ``OSError`` raised for an address in use, not
-    permitted or not resolvable (``socket.gaierror`` is one) is left to propagate.
+    Waitress binds every address the host resolves to, with ``SO_REUSEADDR`` (and ``IPV6_V6ONLY`` on IPv6). On Windows
+    that option lets a second process share a port that is already in use, so a second server would start silently
+    and some requests would reach the wrong one. The probes therefore use ``SO_EXCLUSIVEADDRUSE`` there, which also
+    refuses a wildcard bind beside a server on a specific address of the same port. Elsewhere ``SO_REUSEADDR`` only
+    tolerates lingering connections, so the probes set it as Waitress does and only a live listener refuses them. The
+    ``OSError`` (``socket.gaierror`` for an unresolvable host) is left to propagate.
 
     Args:
         host: Address to bind.
         port: TCP port.
     """
-    family, kind, proto, _name, address = socket.getaddrinfo(
-        host, port, type=socket.SOCK_STREAM, flags=socket.AI_PASSIVE
-    )[0]
-    with socket.socket(family, kind, proto) as probe:
-        if os.name != "nt":
-            probe.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
-        probe.bind(address)
+    seen: set[tuple[int, Any]] = set()
+    for family, kind, proto, _name, address in socket.getaddrinfo(
+        normalize_host(host), port, type=socket.SOCK_STREAM, flags=socket.AI_PASSIVE
+    ):
+        if (family, address) in seen:
+            continue
+        seen.add((family, address))
+        with socket.socket(family, kind, proto) as probe:
+            if family == socket.AF_INET6:
+                probe.setsockopt(socket.IPPROTO_IPV6, socket.IPV6_V6ONLY, 1)
+            if os.name == "nt":
+                probe.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1)
+            else:
+                probe.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+            probe.bind(address)
 
 
 def serve(ctx: WebContext, *, threads: int = DEFAULT_WEB_THREADS, serve_fn: Callable[..., Any] | None = None) -> None:
@@ -591,7 +678,7 @@ def serve(ctx: WebContext, *, threads: int = DEFAULT_WEB_THREADS, serve_fn: Call
     Waitress is imported here, so importing this module never needs it. Access logging stays off (Waitress logs none
     unless wrapped), so the ``/?token=`` URL never reaches a log, and no proxy headers are trusted.
     An address that cannot be bound (in use, no permission, bad host) surfaces as an ``OSError``. With Waitress itself
-    the address is probed first (:func:`_ensure_bindable`), because Waitress would not notice a port in use on Windows.
+    the address is probed first (:func:`check_address`), because Waitress would not notice a port in use on Windows.
 
     Args:
         ctx: Shared web context; its host and port are the bind address.
@@ -601,7 +688,7 @@ def serve(ctx: WebContext, *, threads: int = DEFAULT_WEB_THREADS, serve_fn: Call
     if serve_fn is None:
         import waitress
 
-        _ensure_bindable(ctx.host, ctx.port)
+        check_address(ctx.host, ctx.port)
         serve_fn = waitress.serve
     serve_fn(
         create_app(ctx),

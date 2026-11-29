@@ -15,9 +15,16 @@ filled with the synthetic test dataset. This never touches your real bank data:
 ```powershell
 uv run python -c "from tests.conftest import populate; from llmopenfinance.store import FinanceStore; s = FinanceStore('smoke.duckdb'); populate(s); s.close()"
 
+uv run llmrouter providers                       # which providers work on this machine
 uv run llmopenfinance --db smoke.duckdb ask "Quais assinaturas eu tenho?"
 uv run llmopenfinance --provider ollama --db smoke.duckdb ask "Liste as 3 maiores despesas de novembro de 2026."
 ```
+
+Without `--provider`, llmrouter picks the first working provider; a hosted one receives the synthetic data, which is fine
+here but would not be for your real database. Try more than one provider: the text tool protocol is the part that
+depends on the model, and a server-side parser can interfere with it (for example, `<tool_call>` tags are intercepted
+by Ollama for Qwen models, which is why the protocol uses `<fn_call>`). If a model never calls tools, run the same
+question with `-v` and read what it wrote.
 
 Expected results for the second question: R$ 300,00 (Loja de Móveis), R$ 250,00 (Mercado Livre) and R$ 210,00
 (Amazon), found through a `query_transactions` call. If the model answers without the
@@ -43,7 +50,7 @@ installments). They don't count toward item limits and are deleted after 30 days
    `enum`, `format` and min/max wherever they apply.
 3. Add tests in `test_analytics.py` (exact values on the synthetic dataset) and add the tool to
    `test_tools.py::test_every_tool_runs`.
-4. Keep tool lists and descriptions static. Claude's prompt cache depends on a stable prefix.
+4. Keep tool lists and descriptions static. They are rendered into the system prompt (`ToolSpec.describe`), and a stable prefix lets providers with prompt caching reuse it.
 
 
 ## Web page smoke test (synthetic data)
@@ -63,7 +70,7 @@ The command prints `http://127.0.0.1:8000/?token=...` and opens it. Then check:
 4. Reload the tab: the text turns reappear. Open a second tab on the printed URL: it shows the same conversation.
 5. While an answer is streaming, send another message from the second tab: it is refused as busy, and the status line still updates.
 6. Open `http://127.0.0.1:8000/` in a private window (no cookie): the reply is a JSON "access denied", not the page. `curl -H "Host: evil.example" http://127.0.0.1:8000/` gets 400.
-7. Press Ctrl+C in the terminal: the server stops with a goodbye line. Start a second server on the same port while the first runs: one error line naming host and port, exit status 1.
+7. Press Ctrl+C in the terminal: the server stops with a goodbye line. Start a second server on the same port while the first runs: one error line naming host and port, no URL, no browser window, exit status 1.
 8. `LLMOPENFINANCE_LANG=en` shows the page and the messages in English. `--host 0.0.0.0` prints the plain-HTTP warning.
 
 Delete `smoke.duckdb` afterwards.

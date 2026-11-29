@@ -6,8 +6,8 @@ These go **before** the command, for example `llmopenfinance --provider ollama c
 
 | Option | Env var | Default | Meaning |
 |---|---|---|---|
-| `--provider`, `-p` | `LLMOPENFINANCE_PROVIDER` | `claude` | LLM backend: `claude` or `ollama` |
-| `--model`, `-m` | — | `claude-sonnet-5-5` / `qwen3.5:9b` | Model id for the chosen provider |
+| `--provider`, `-p` | `LLMOPENFINANCE_PROVIDER` | `auto` | A [llmrouter provider](#llm-providers) (`anthropic`, `claude-agent-login`, `gemini`, `codex`, `ollama`, ...) or `auto` |
+| `--model`, `-m` | — | the provider's default | Model id for the chosen provider |
 | `--db` | `LLMOPENFINANCE_DB` | `~/.llmopenfinance/finance.duckdb` | Local DuckDB file |
 | `--verbose`, `-v` | — | off | INFO logs |
 | `--version` | — | — | Print the version |
@@ -19,8 +19,8 @@ These go **before** the command, for example `llmopenfinance --provider ollama c
 | `PLUGGY_USERNAME` | Pluggy application **clientId** |
 | `PLUGGY_PASSWORD` | Pluggy application **clientSecret** |
 | `PLUGGY_ITEM_IDS` | Optional comma-separated item ids, registered automatically |
-| `ANTHROPIC_API_KEY` (or `CLAUDE_TOKEN`) | Claude API key |
-| `OLLAMA_SERVER` / `OLLAMA_HOST` | Ollama URL (default `http://localhost:11434`) |
+| `LLMROUTER_PROVIDER` | Provider used when neither `--provider` nor `LLMOPENFINANCE_PROVIDER` names one (otherwise llmrouter auto-detects). Read by llmrouter itself |
+| Provider variables | `ANTHROPIC_API_KEY` (or `CLAUDE_TOKEN`), `CLAUDE_CODE_OAUTH_TOKEN`, `GEMINI_API_KEY`, `OLLAMA_SERVER` / `OLLAMA_HOST`, `LLAMACPP_SERVER`, the per-provider model variables (`OLLAMA_MODEL`, `CLAUDE_MODEL`, ...). Read by llmrouter; see [LLM providers](#llm-providers) |
 | `LLMOPENFINANCE_LANG` | Language of the whole application: `pt-BR` (default) or `en`. See [Language](#language) |
 | `NO_COLOR` | Any non-empty value turns off colours, panels and tables, even on a terminal. See [Look and feel](#look-and-feel) |
 
@@ -80,12 +80,12 @@ uv run llmopenfinance --help
 ### `chat` (default)
 
 ```text
-llmopenfinance [GLOBAL OPTIONS] chat [--sync/--no-sync] [--think] [--sql/--no-sql]
+llmopenfinance [GLOBAL OPTIONS] chat [--sync/--no-sync] [--sql/--no-sql]
 ```
 
 - `--no-sync` skips the Pluggy sync at start-up. It is skipped automatically when the Pluggy credentials are missing.
-- `--think` turns on Ollama's thinking mode. It is slower, but it uses tools more reliably on small models.
-- `--sql/--no-sql` exposes the guarded `run_sql` tool. By default it is on for Claude and off for Ollama.
+- `--sql/--no-sql` exposes the guarded `run_sql` tool. By default it is on for remote providers and off for the local
+  ones (`ollama`, `llamacpp`), whose small models handle it less well.
 
 When the chat starts it shows the banner (version, provider, model and language), then the usual ready line. See
 [Look and feel](#look-and-feel).
@@ -105,40 +105,44 @@ In-chat commands:
 
 ```text
 llmopenfinance [GLOBAL OPTIONS] server [--host HOST] [--port PORT] [--threads N] [--browser/--no-browser]
-                                  [--sync/--no-sync] [--think] [--sql/--no-sql]
+                                  [--sync/--no-sync] [--sql/--no-sql]
 ```
 
 Serves the chat as a local web page. It needs the optional `web` extra (Flask and Waitress), installed with:
 
 ```powershell
 uv sync --extra web
-llmopenfinance
+```
 
 Without it, `server` prints the install line and exits with status 1 before doing anything else. The global
 `--provider`, `--model` and `--db` options apply as in `chat`.
 
 | Option | Default | Meaning |
 |---|---|---|
-| `--host` | `127.0.0.1` | Address to listen on. Anything other than `127.0.0.1`, `localhost` or `::1` prints a warning |
+| `--host` | `127.0.0.1` | Address to listen on (an IPv6 literal may be written with or without brackets). Anything that is not `localhost` or a loopback address (`127.0.0.0/8`, `::1`) prints a warning |
 | `--port` | `8000` | TCP port, 1 to 65535 |
 | `--threads` | `4` | Waitress worker threads, at least 2, so the page can read its state while an answer or a sync is streaming |
-| `--browser/--no-browser` | on | Open the page in the default browser once the server is ready |
+| `--browser/--no-browser` | on | Open the page in the default browser after the address has been checked (see below) |
 | `--sync/--no-sync` | on | Sync Pluggy data first; skipped automatically when the credentials are missing (as in `chat`) |
-| `--think` | off | Ollama thinking mode (as in `chat`) |
-| `--sql/--no-sql` | on for Claude, off for Ollama | Expose the guarded `run_sql` tool (as in `chat`) |
-llmopenfinance
-Start-up goes from the cheapest check to the most expensive: the `web` extra, the optional sync, the LLM connection
-check (the same messages as `chat`), then the server. It prints the address and, once, the secret token inside it:
+| `--sql/--no-sql` | on for remote providers, off for local ones | Expose the guarded `run_sql` tool (as in `chat`) |
+
+Start-up goes from the cheapest check to the most expensive: the `web` extra (Flask **and** Waitress), the optional sync,
+the LLM connection check (the same messages as `chat`), and a check that the address can be bound. Only then does it
+print the address and, once, the secret token inside it, and open the browser, so a port that is already in use never
+sends the browser to another server's page:
 
 ```text
 Abra no navegador: http://127.0.0.1:8000/?token=<random token>  (Ctrl+C encerra o servidor)
 ```
 
-For a wildcard host (`0.0.0.0`, `::`) the printed URL uses `127.0.0.1`; IPv6 literals are shown in brackets. There is
-no banner (that belongs to `chat`). Ctrl+C stops the server and exits with status 0. A port that is already in use (or
-any other bind error) prints one line naming the host and port, and exits with status 1.
+For a wildcard host the printed URL uses the loopback address of the same family: `0.0.0.0` shows `127.0.0.1` and `::`
+shows `[::1]` (Waitress binds `::` for IPv6 only). IPv6 literals are shown in brackets. There is no banner (that belongs
+to `chat`). Ctrl+C stops the server and exits with status 0. A port that is already in use, a host that cannot be
+resolved or any other bind error prints one line naming the host and port, without a URL, and exits with status 1.
+The check covers every address the host resolves to and, on Windows, a wildcard bind next to a server that holds the
+same port on a specific address.
 
-llmopenfinancehas the same commands as the chat as buttons (`/help`, `/summary`, `/sync`, `/reset`, `/history`), a sync that
+The page has the same commands as the chat as buttons (`/help`, `/summary`, `/sync`, `/reset`, `/history`), a sync that
 shows per-item progress, and a status line. Slash commands typed in the box work too; `exit` only explains how to leave.
 
 **Security**
@@ -146,9 +150,9 @@ shows per-item progress, and a status line. Slash commands typed in the box work
 - **Loopback by default.** The server is reachable only from this computer. A `--host` outside loopback serves your
   financial data over **plain HTTP**, unencrypted, and `server` prints a prominent warning. For a wildcard bind
   (`0.0.0.0` or `::`), the client's `Host` header cannot be predicted, so the check below is skipped and the token alone
-llmopenfinances access; the warning says so. Use such a bind only on a network you trust.
-llmopenfinanceaunch token.** A random secret is created on every start and printed once, in the URL. It is never written to
-llmopenfinanceOpening the URL sets an `HttpOnly`, `SameSite=Strict` cookie and redirects to `/`, so the token leaves the
+  protects access; the warning says so. Use such a bind only on a network you trust.
+- **Per-launch token.** A random secret is created on every start and printed once, in the URL. It is never written to
+  a log. Opening the URL sets an `HttpOnly`, `SameSite=Strict` cookie and redirects to `/`, so the token leaves the
   address bar; every other route needs the cookie. Restarting the server invalidates old links.
 - **`Host` check.** Requests whose `Host` header is not `localhost`, `127.0.0.1`, `[::1]` or the bound `--host` (with the
   port) are refused, which blocks DNS-rebinding attacks. `POST` routes accept only `application/json` bodies of up to
@@ -213,17 +217,49 @@ llmopenfinance items remove <id>
 `add` validates each id with Pluggy when the credentials are available. `remove` also deletes that item's local data.
 `list` prints a table on a terminal and one plain line per connection otherwise.
 
-## Choosing a model
+## LLM providers
 
-| Model | When |
-|---|---|
-| `claude-sonnet-5-5` (default) | Best answers and tool use. Data leaves the machine (aggregates and tool rows only). |
-| `claude-haiku-5-5` | Cheaper and faster Claude. |
-| `qwen3.5:9b` (Ollama default) | Private. Fits an 8 GB GPU with `num_ctx=16384`. |
-| `qwen3.8:27b` | Private and stronger, but needs about 17 GB, so it runs mostly on the CPU of an 8 GB GPU machine. |
+The assistant talks to the LLM only through [llmrouter](https://github.com/fortalbrz/llmrouter). `--provider` takes any
+llmrouter provider name or alias (case-insensitive; `_` and spaces count as `-`):
 
-Small local models sometimes answer from the snapshot instead of calling tools. The system prompt forbids this. If
-you still see invented numbers, try `--think` or a larger model.
+| Provider | Backend | Needs | Data leaves the machine |
+|---|---|---|---|
+| `claude-agent-token` | Claude Agent SDK, long-lived token | `CLAUDE_CODE_OAUTH_TOKEN` | yes |
+| `claude-agent-login` | Claude Agent SDK, Claude CLI login | `claude auth login` | yes |
+| `anthropic` (alias `claude`) | Anthropic Messages API | `ANTHROPIC_API_KEY` | yes |
+| `gemini` | Gemini API | `GEMINI_API_KEY` | yes |
+| `antigravity` | Gemini through the Antigravity CLI (`agy`) | `agy` signed in | yes |
+| `codex` | OpenAI Codex (ChatGPT plan or API key) | `codex login` | yes |
+| `ollama` | Local Ollama server | a running server | no |
+| `llamacpp` | Local llama.cpp `llama-server` | a running server | no |
+
+How the provider is chosen:
+
+1. `--provider`, or else `LLMOPENFINANCE_PROVIDER`. The option wins. An unknown name is rejected before anything else
+   runs, with exit status 2 and the list of valid names. A known provider that cannot be used (no key, SDK missing,
+   server down) is reported when the chat starts and the program exits with status 1.
+2. With no provider, or `auto`, llmrouter looks at `LLMROUTER_PROVIDER` and otherwise probes the providers in the order
+   of the table, using the first one that works. The banner shows which one it picked.
+
+After the provider is created, the chat sends one small request to check it answers (the "Checking connection to ..."
+line). `uv run llmrouter providers` explains why a provider is not available, and `uv run llmrouter describe` prints the
+catalogue with every alias and variable.
+
+The model comes from `--model`, then the provider's own variable (`OLLAMA_MODEL`, `CLAUDE_MODEL`, ...), then the
+provider's default. When the backend picks its own model, the banner shows `default`.
+
+llmrouter cannot pass Ollama's `num_ctx` (context size) or `think` options. The system prompt (instructions, tool
+catalogue and snapshot) takes a few thousand tokens, so if a local model seems to forget the data or the tools, start the
+Ollama server with a larger context, for example `OLLAMA_CONTEXT_LENGTH=16384`.
+
+For a remote provider the chat prints a privacy notice (the snapshot and the tool rows go to that provider), and
+`run_sql` is on by default. Prefer a local provider for private data.
+
+Tools are called through a text protocol on top of llmrouter's plain chat, so every provider works the same way (see
+[architecture](architecture.md#how-tools-are-called)). Large hosted models follow it reliably. Small local models
+sometimes answer from the snapshot instead of calling tools, or write malformed calls. The system prompt forbids the
+first, and a malformed call comes back to the model as an error so it can retry. If you still see invented numbers,
+try a larger model.
 
 ## Example questions
 

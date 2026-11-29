@@ -2,7 +2,9 @@
 
 import json
 import logging
+import os
 import re
+import socket
 import threading
 from collections.abc import Callable, Iterator
 from dataclasses import replace
@@ -18,7 +20,7 @@ from werkzeug.wsgi import ClosingIterator
 
 from llmopenfinance import web, web_stream
 from llmopenfinance.agent import FinanceAssistant, build_system_prompt
-from llmopenfinance.chat import LLMError, TextDelta, TurnEnd
+from llmopenfinance.chat import LLMError, TextDelta
 from llmopenfinance.constants import ENV_PLUGGY_CLIENT_ID, ENV_PLUGGY_CLIENT_SECRET
 from llmopenfinance.i18n import t
 from llmopenfinance.session import BuildOptions, ChatSession, Factories, Notice
@@ -28,7 +30,7 @@ from llmopenfinance.tools import ToolCall, ToolRegistry
 from llmopenfinance.web import COOKIE_NAME, WebContext, create_app, host_allowed, new_token
 from llmopenfinance.web_page import render_page
 from tests.conftest import BANK_ID, ITEM_ID, FakePluggy
-from tests.test_agent import ScriptedChat, answer, tool_turn
+from tests.fakes import ScriptedChat, answer, tool_turn
 from tests.test_session import make_factories, store_opener
 
 UseLanguage = Callable[[str], None]
@@ -52,7 +54,7 @@ def make_ctx(
         token=TOKEN,
         host=host,
         port=8000,
-        options=BuildOptions(think=False, enable_sql=None),
+        options=BuildOptions(enable_sql=None),
         provider="ollama",
         model="fake-model",
     )
@@ -101,7 +103,8 @@ def events(response: Any) -> list[dict[str, Any]]:
 
 
 def history_length(ctx: WebContext) -> int:
-    return len(ctx.assistant.chat.conversation_history)
+    """Messages exchanged so far (llmrouter keeps the system prompt in the history too; it is not counted)."""
+    return len([m for m in ctx.assistant.chat.get_history() if m["role"] != "system"])
 
 
 @pytest.fixture(autouse=True)
@@ -373,11 +376,11 @@ def test_command_routes(ctx: WebContext):
     assert command(client, "history").get_json() == {"notices": [{"level": "info", "text": t("chat.history_empty")}]}
     list(ctx.assistant.ask("Quanto gastei?"))
     history = command(client, "history").get_json()["notices"]
-    assert [notice["text"] for notice in history] == ["1. [USER] Quanto gastei?", "2. [ASSISTANT] …"]
+    assert [notice["text"] for notice in history] == ["1. [USER] Quanto gastei?", "2. [ASSISTANT] Resposta"]
     ctx.transcript.extend([{"role": "user", "text": "q"}, {"role": "assistant", "text": "a"}])
     assert command(client, "reset").get_json() == {"notices": [{"level": "info", "text": t("chat.reset")}]}
     assert ctx.transcript == []
-    assert ctx.assistant.chat.get_history() == []
+    assert history_length(ctx) == 0
     assert get(client, "/api/state").get_json()["transcript"] == []
     assert not ctx.lock.locked()
 
@@ -452,7 +455,7 @@ def test_sync_callback_is_never_used_by_commands():
 
 def test_chat_streams_text_tool_and_done(db_path: Path):
     call = ToolCall("c1", "detect_subscriptions", {"months": 6})
-    context = make_ctx(db_path, turns=[tool_turn(call), [TextDelta("Você "), TextDelta("assina"), TurnEnd("end_turn")]])
+    context = make_ctx(db_path, turns=[tool_turn(call), ["Você ", "assina"]])
     try:
         response = chat(client_for(context), "Quais assinaturas?")
         assert response.headers["Cache-Control"] == "no-store"
@@ -463,7 +466,7 @@ def test_chat_streams_text_tool_and_done(db_path: Path):
             {"type": "done", "ok": True},
         ]
         assert not context.lock.locked()
-        assert context.assistant.chat.tool_results[0].call_id == "c1"
+        assert context.assistant.chat.user_messages[-1].startswith('<fn_result name="detect_subscriptions">')
     finally:
         context.session.close()
 
@@ -484,15 +487,15 @@ def test_chat_error_event_and_history_rolled_back(db_path: Path):
         context.session.close()
 
 
-def test_chat_stop_reason_error_is_not_ok(db_path: Path):
-    context = make_ctx(db_path, turns=[[TextDelta("parcial"), TurnEnd("max_tokens")]])
+def test_chat_empty_reply_is_an_error_and_not_ok(db_path: Path):
+    context = make_ctx(db_path, turns=[""])
     try:
-        assert events(chat(client_for(context), "x")) == [
-            {"type": "text", "text": "parcial"},
-            {"type": "error", "text": t("agent.stop.max_tokens")},
-            {"type": "done", "ok": False},
-        ]
+        sent = events(chat(client_for(context), "x"))
+        assert [e["type"] for e in sent] == ["error", "done"]
+        assert "empty response" in sent[0]["text"]
+        assert sent[1] == {"type": "done", "ok": False}
         assert context.transcript == []
+        assert history_length(context) == 0
     finally:
         context.session.close()
 
@@ -509,7 +512,7 @@ def test_chat_busy_409_does_not_queue(ctx: WebContext, use_language: UseLanguage
     finally:
         ctx.lock.release()
     assert history_length(ctx) == 0
-    assert len(ctx.assistant.chat.turns) == 1  # the scripted answer was not consumed: nothing queued
+    assert len(ctx.assistant.chat.replies) == 1  # the scripted answer was not consumed: nothing queued
     assert events(chat(client, "Quanto gastei?"))[-1] == {"type": "done", "ok": True}
 
 
@@ -528,7 +531,7 @@ def test_chat_slash_command_in_box(ctx: WebContext):
         {"type": "done", "ok": True},
     ]
     assert ctx.transcript == []
-    assert ctx.assistant.chat.get_history() == []
+    assert history_length(ctx) == 0
     assert not ctx.lock.locked()
 
 
@@ -583,7 +586,7 @@ def test_chat_requires_auth_and_json(ctx: WebContext):
 
 
 def test_transcript_in_state_after_answer(db_path: Path):
-    turns = [[TextDelta("Res"), TextDelta("posta"), TurnEnd("end_turn")], LLMError("caiu")]
+    turns = [["Res", "posta"], LLMError("caiu")]
     context = make_ctx(db_path, turns=turns)
     try:
         client = client_for(context)
@@ -626,7 +629,6 @@ def test_aborted_stream_releases_lock_and_rolls_back(db_path: Path):
         context.lock.release()
         assert history_length(context) == before
         assert context.transcript == []
-        assert context.assistant.chat.compacted == 0
     finally:
         context.session.close()
 
@@ -653,7 +655,7 @@ def test_never_iterated_response_releases_lock(ctx: WebContext):
     body.close()
     assert not ctx.lock.locked()
     assert history_length(ctx) == 0
-    assert len(ctx.assistant.chat.turns) == 1  # the assistant was never asked
+    assert len(ctx.assistant.chat.replies) == 1  # the assistant was never asked
     body.close()  # closing again neither raises nor releases someone else's lock
     ctx.lock.acquire()
     try:
@@ -718,9 +720,28 @@ def test_unexpected_exception_releases_lock(
     assert get(client, "/api/state").status_code == 200
 
 
-def test_unexpected_exception_in_turn_rolls_back_history(db_path: Path):
+def fail_tool_run(monkeypatch: pytest.MonkeyPatch, context: WebContext, *, on_call: int) -> None:
+    """Make the ``on_call``-th execution of tools raise an unexpected error (a bug in our own code).
+
+    A failing *backend* never gets this far: llmrouter turns any provider failure into an ``LLMError``.
+    """
+    registry = context.assistant.registry
+    original = registry.run_all
+    calls: list[None] = []
+
+    def flaky(tool_calls: Any) -> Any:
+        calls.append(None)
+        if len(calls) == on_call:
+            raise RuntimeError("bug")
+        return original(tool_calls)
+
+    monkeypatch.setattr(registry, "run_all", flaky)
+
+
+def test_unexpected_exception_in_turn_rolls_back_history(db_path: Path, monkeypatch: pytest.MonkeyPatch):
     call = ToolCall("c", "get_accounts", {})
-    context = make_ctx(db_path, turns=[tool_turn(call), RuntimeError("bug"), answer("depois")])
+    context = make_ctx(db_path, turns=[tool_turn(call), answer("depois")])
+    fail_tool_run(monkeypatch, context, on_call=1)
     try:
         client = client_for(context)
         assert events(chat(client, "saldo?"))[-2:] == [
@@ -931,7 +952,7 @@ def test_sync_refreshes_assistant_and_status(db_path: Path):
         before = get(client, "/api/state").get_json()
         assert events(chat(client, "Quanto gastei?"))[-1] == {"type": "done", "ok": True}
         assert history_length(context) > 0
-        prompt_before = context.assistant.chat.system_message
+        prompt_before = context.assistant.chat.get_history()[0]["content"]
         assert events(sync(client))[-1] == {"type": "done", "ok": True}
         after = get(client, "/api/state").get_json()
         assert after["counts"]["transactions"] == before["counts"]["transactions"] + 1
@@ -939,8 +960,9 @@ def test_sync_refreshes_assistant_and_status(db_path: Path):
         assert after["last_sync"] is not None
         assert after["busy"] is False
         assert history_length(context) == 0  # the conversation was reset
-        assert context.assistant.chat.system_message != prompt_before
-        assert context.assistant.chat.system_message == build_system_prompt(context.session.snapshot())
+        system = context.assistant.chat.get_history()[0]["content"]
+        assert system != prompt_before
+        assert system == build_system_prompt(context.session.snapshot(), tools=context.assistant.registry.specs)
     finally:
         context.session.close()
 
@@ -1013,7 +1035,7 @@ def test_chat_and_commands_409_while_sync_runs(ctx: WebContext, monkeypatch: pyt
         fake.proceed.set()
     assert streamer.finish() == [*RECORDED_EVENTS, {"type": "done", "ok": True}]
     assert fake.forces == [False]
-    assert len(ctx.assistant.chat.turns) == 1  # the chat request was refused, not queued
+    assert len(ctx.assistant.chat.replies) == 1  # the chat request was refused, not queued
     assert not ctx.lock.locked()
     assert events(chat(client, "Quanto gastei?"))[-1] == {"type": "done", "ok": True}
 
@@ -1431,11 +1453,12 @@ def test_token_never_logged(ctx: WebContext, monkeypatch: pytest.MonkeyPatch, ca
         assert TOKEN not in str(record.args)
 
 
-def test_logs_do_not_contain_message_text(db_path: Path, caplog: pytest.LogCaptureFixture):
+def test_logs_do_not_contain_message_text(db_path: Path, caplog: pytest.LogCaptureFixture, monkeypatch):
     question, reply = "pergunta-sigilosa-4711", "resposta-sigilosa-0815"
     call = ToolCall("c", "get_accounts", {})
-    turns = [answer(reply), tool_turn(call), LLMError("caiu"), RuntimeError("bug")]
+    turns = [answer(reply), tool_turn(call), LLMError("caiu"), tool_turn(call)]
     context = make_ctx(db_path, turns=turns)
+    fail_tool_run(monkeypatch, context, on_call=2)  # the third question: tools run for the second time
     caplog.set_level(logging.DEBUG)
     try:
         client = client_for(context)
@@ -1471,47 +1494,142 @@ def test_serve_passes_waitress_limits(db_path: Path):
 
 
 def test_serve_defaults_to_waitress(db_path: Path, monkeypatch: pytest.MonkeyPatch):
-    import socket
-
     import waitress
 
     seen: list[dict[str, Any]] = []
+    checked: list[tuple[str, int]] = []
     monkeypatch.setattr(waitress, "serve", lambda _app, **kwargs: seen.append(kwargs))
+    monkeypatch.setattr(web, "check_address", lambda host, port: checked.append((host, port)))
     context = make_ctx(db_path)
-    with socket.socket() as probe:  # a free port: serve() checks that it can bind before it calls Waitress
-        probe.bind(("127.0.0.1", 0))
-        context.port = probe.getsockname()[1]
     try:
         web.serve(context)
     finally:
         context.session.close()
     assert seen[0]["threads"] == 4
+    assert checked == [("127.0.0.1", 8000)]  # the race guard runs before Waitress binds
 
 
-def test_serve_refuses_a_port_that_is_in_use(db_path: Path, monkeypatch: pytest.MonkeyPatch):
-    import socket
-
+def test_serve_does_not_start_waitress_when_the_address_is_taken(db_path: Path, monkeypatch: pytest.MonkeyPatch):
     import waitress
 
     started: list[object] = []
     monkeypatch.setattr(waitress, "serve", lambda *_a, **_k: started.append(1))
+
+    def refuse(_host: str, _port: int) -> None:
+        raise OSError("in use")
+
+    monkeypatch.setattr(web, "check_address", refuse)
     context = make_ctx(db_path)
-    with socket.socket() as listener:
-        listener.bind(("127.0.0.1", 0))
-        listener.listen()
-        context.port = listener.getsockname()[1]
-        try:
-            with pytest.raises(OSError):
-                web.serve(context)
-        finally:
-            context.session.close()
-    assert started == []
-
-
-def test_serve_refuses_an_unresolvable_host(db_path: Path):
-    context = make_ctx(db_path, host="no-such-host.invalid")
     try:
-        with pytest.raises(OSError):
+        with pytest.raises(OSError, match="in use"):
             web.serve(context)
     finally:
         context.session.close()
+    assert started == []
+
+
+def waitress_like_listener(host: str, family: int = socket.AF_INET) -> socket.socket:
+    """A listening socket bound as Waitress binds: ``SO_REUSEADDR`` (``IPV6_V6ONLY`` on IPv6), on a free port."""
+    listener = socket.socket(family)
+    listener.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+    if family == socket.AF_INET6:
+        listener.setsockopt(socket.IPPROTO_IPV6, socket.IPV6_V6ONLY, 1)
+    listener.bind((host, 0))
+    listener.listen()
+    return listener
+
+
+def test_check_address_accepts_a_free_port():
+    with socket.socket() as spare:
+        spare.bind(("127.0.0.1", 0))
+        port = spare.getsockname()[1]
+    web.check_address("127.0.0.1", port)
+    web.check_address("[127.0.0.1]", port)
+
+
+def test_check_address_refuses_a_port_held_like_waitress_holds_it():
+    with waitress_like_listener("127.0.0.1") as listener:
+        port = listener.getsockname()[1]
+        with pytest.raises(OSError):  # SO_REUSEADDR on both sides would let this through on Windows
+            web.check_address("127.0.0.1", port)
+
+
+def test_check_address_refuses_an_unresolvable_host():
+    with pytest.raises(OSError):
+        web.check_address("no-such-host.invalid", 8000)
+
+
+def test_check_address_probes_every_resolved_address(monkeypatch: pytest.MonkeyPatch):
+    """``localhost`` resolves to several addresses and Waitress binds them all: one taken address is enough."""
+    with waitress_like_listener("127.0.0.1") as listener:
+        port = listener.getsockname()[1]
+        free_info = (socket.AF_INET, socket.SOCK_STREAM, 0, "", ("127.0.0.2", port))
+        taken_info = (socket.AF_INET, socket.SOCK_STREAM, 0, "", ("127.0.0.1", port))
+        monkeypatch.setattr(socket, "getaddrinfo", lambda *_a, **_k: [free_info, taken_info])
+        with pytest.raises(OSError):
+            web.check_address("localhost", port)
+        monkeypatch.setattr(socket, "getaddrinfo", lambda *_a, **_k: [free_info])
+        web.check_address("localhost", port)
+
+
+@pytest.mark.skipif(os.name != "nt", reason="only Windows lets a wildcard bind sit beside a specific one")
+def test_check_address_refuses_a_wildcard_beside_a_specific_holder():
+    with waitress_like_listener("127.0.0.1") as listener, pytest.raises(OSError):
+        web.check_address("0.0.0.0", listener.getsockname()[1])
+
+
+@pytest.mark.skipif(not socket.has_ipv6, reason="no IPv6")
+def test_check_address_refuses_a_port_held_on_ipv6():
+    try:
+        listener = waitress_like_listener("::1", socket.AF_INET6)
+    except OSError:
+        pytest.skip("no IPv6 loopback")
+    with listener:
+        with pytest.raises(OSError):
+            web.check_address("::1", listener.getsockname()[1])
+        with pytest.raises(OSError):
+            web.check_address("[::1]", listener.getsockname()[1])
+
+
+@pytest.mark.parametrize(
+    ("host", "loopback", "wildcard"),
+    [
+        ("127.0.0.1", True, False),
+        ("127.0.0.2", True, False),
+        ("localhost", True, False),
+        ("LocalHost", True, False),
+        ("::1", True, False),
+        ("[::1]", True, False),
+        ("0.0.0.0", False, True),
+        ("::", False, True),
+        ("[::]", False, True),
+        ("0:0:0:0:0:0:0:0", False, True),
+        ("192.168.1.20", False, False),
+        ("example.com", False, False),
+        ("", False, False),
+    ],
+)
+def test_host_classification(host: str, loopback: bool, wildcard: bool):
+    assert web.is_loopback_host(host) is loopback
+    assert web.is_wildcard_host(host) is wildcard
+
+
+@pytest.mark.parametrize(
+    ("host", "shown"),
+    [
+        ("127.0.0.1", "127.0.0.1"),
+        ("0.0.0.0", "127.0.0.1"),
+        ("::", "[::1]"),  # Waitress binds `::` IPv6-only, so the IPv4 loopback would not reach it
+        ("::1", "[::1]"),
+        ("[::1]", "[::1]"),
+        ("fe80::1", "[fe80::1]"),
+        ("example.com", "example.com"),
+    ],
+)
+def test_server_url(host: str, shown: str):
+    assert web.server_url(host, 8123, "tok") == f"http://{shown}:8123/?token=tok"
+
+
+def test_normalize_host():
+    assert web.normalize_host(" [::1] ") == "::1"
+    assert web.normalize_host("127.0.0.1") == "127.0.0.1"

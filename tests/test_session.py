@@ -6,8 +6,9 @@ from typing import Any
 
 import duckdb
 import pytest
+from llmrouter import ProviderUnavailableError
 
-from llmopenfinance.chat import get_llm
+from llmopenfinance.chat import create_llm
 from llmopenfinance.constants import ENV_PLUGGY_CLIENT_ID, ENV_PLUGGY_CLIENT_SECRET
 from llmopenfinance.i18n import t
 from llmopenfinance.pluggy import PluggyError
@@ -25,19 +26,9 @@ from llmopenfinance.session import (
 from llmopenfinance.store import FinanceStore
 from llmopenfinance.sync import ItemResult
 from tests.conftest import ITEM_ID, FakePluggy
-from tests.test_agent import ScriptedChat, answer
+from tests.fakes import answer, fake_llm
 
 UseLanguage = Callable[[str], None]
-
-
-class FakeLLM(ScriptedChat):
-    def __init__(self, turns, *, provider="claude", reachable=True):
-        super().__init__(turns)
-        self.provider = provider
-        self.reachable = reachable
-
-    def _verify_connection(self) -> bool:
-        return self.reachable
 
 
 def store_opener(path: Path) -> Callable[..., FinanceStore]:
@@ -145,101 +136,127 @@ def test_parse_command_case_and_unknown(text: str, expected: str | None):
 # ---------------------------------------------------------------------------
 
 
-@pytest.mark.parametrize(
-    ("provider", "hint"),
-    [("ollama", "ollama serve"), ("claude", "ANTHROPIC_API_KEY")],
-)
-def test_build_assistant_unreachable_llm_notices(session: ChatSession, db_path: Path, provider: str, hint: str):
-    llm = FakeLLM([], provider=provider, reachable=False)
+@pytest.mark.parametrize("provider", ["ollama", "anthropic"])
+def test_build_assistant_unreachable_llm_notices(session: ChatSession, db_path: Path, provider: str):
+    llm = fake_llm([], provider=provider, reachable=False)
     build = build_assistant(
         make_factories(db_path, llm=llm),
         session,
         provider=provider,
         model="",
-        options=BuildOptions(think=False, enable_sql=None),
+        options=BuildOptions(enable_sql=None),
     )
     assert build.assistant is None
-    assert [notice.level for notice in build.notices] == ["info", "error", "info"]
-    verifying, unreachable, hint_notice = build.notices
+    verifying, unreachable, *hints = build.notices
     assert verifying.text == t("cli.llm.verifying", provider=provider, model="fake-model")
     assert unreachable.text == t("cli.llm.unreachable", provider=provider, model="fake-model")
-    assert hint in hint_notice.text  # the hint follows the error and is printed plain, as today
+    assert [notice.level for notice in build.notices] == ["info", "error"] + ["info"] * len(hints)
+    assert hints[-1] == Notice("info", t("cli.llm.hint"))  # every provider points at ``llmrouter providers``
+    # Only Ollama has a provider-specific hint, shown before the generic one.
+    specific = [t("cli.llm.ollama_hint", model="fake-model")] if provider == "ollama" else []
+    assert [h.text for h in hints[:-1]] == specific
 
 
-def test_build_assistant_claude_privacy_notice(session: ChatSession, db_path: Path):
+def test_build_assistant_remote_provider_gets_privacy_notice_and_sql(session: ChatSession, db_path: Path):
     build = build_assistant(
-        make_factories(db_path, llm=FakeLLM([], provider="claude")),
+        make_factories(db_path, llm=fake_llm([], provider="anthropic")),
         session,
-        provider="claude",
+        provider="anthropic",
         model="",
-        options=BuildOptions(think=False, enable_sql=None),
+        options=BuildOptions(enable_sql=None),
     )
     assert build.assistant is not None
-    privacy = [notice for notice in build.notices if "Anthropic" in notice.text]
-    assert privacy == [Notice("dim", t("cli.llm.privacy"))]
-    assert "run_sql" in build.assistant.registry.names  # SQL defaults on for Claude
+    assert build.notices[-1] == Notice("dim", t("cli.llm.privacy", provider="anthropic"))
+    assert "anthropic" in build.notices[-1].text
+    assert "run_sql" in build.assistant.registry.names  # SQL defaults on for remote providers
 
 
-def test_build_assistant_ollama_has_no_privacy_notice_and_no_sql(session: ChatSession, db_path: Path):
+def test_build_assistant_local_provider_has_no_privacy_notice_and_no_sql(session: ChatSession, db_path: Path):
     build = build_assistant(
-        make_factories(db_path, llm=FakeLLM([], provider="ollama")),
+        make_factories(db_path, llm=fake_llm([], provider="ollama")),
         session,
         provider="ollama",
         model="",
-        options=BuildOptions(think=True, enable_sql=None),
+        options=BuildOptions(enable_sql=None),
     )
     assert build.assistant is not None
     assert build.notices == (Notice("info", t("cli.llm.verifying", provider="ollama", model="fake-model")),)
     assert "run_sql" not in build.assistant.registry.names
 
 
-def test_build_assistant_passes_provider_model_and_think(session: ChatSession, db_path: Path):
-    calls: list[tuple[tuple[Any, ...], dict[str, Any]]] = []
+@pytest.mark.parametrize(("provider", "enable_sql"), [("ollama", True), ("anthropic", False)])
+def test_build_assistant_explicit_sql_choice_wins_over_the_provider_default(
+    session: ChatSession, db_path: Path, provider: str, enable_sql: bool
+):
+    build = build_assistant(
+        make_factories(db_path, llm=fake_llm([], provider=provider)),
+        session,
+        provider=provider,
+        model="",
+        options=BuildOptions(enable_sql=enable_sql),
+    )
+    assert build.assistant is not None
+    assert ("run_sql" in build.assistant.registry.names) is enable_sql
 
-    def llm_factory(*args: Any, **kwargs: Any) -> FakeLLM:
-        calls.append((args, kwargs))
-        return FakeLLM([], provider="ollama")
+
+def test_build_assistant_passes_provider_and_model_to_the_factory(session: ChatSession, db_path: Path):
+    calls: list[tuple[Any, ...]] = []
+
+    def llm_factory(*args: Any) -> Any:
+        calls.append(args)
+        return fake_llm([], provider="ollama")
 
     factories = Factories(llm=llm_factory, open_store=store_opener(db_path), pluggy_client=FakePluggy)
-    build = build_assistant(
-        factories, session, provider="ollama", model="m1", options=BuildOptions(think=True, enable_sql=True)
-    )
-    assert calls == [(("ollama", "m1"), {"think": True})]
+    build = build_assistant(factories, session, provider="ollama", model="m1", options=BuildOptions(enable_sql=True))
+    assert calls == [("ollama", "m1")]
     assert build.assistant is not None
-    assert "run_sql" in build.assistant.registry.names  # explicit enable_sql wins over the provider default
-    build.assistant.refresh()
-    assert "NETFLIX" in build.assistant.chat.system_message  # the snapshot comes from the session's store
+    system = build.assistant.chat.get_history()[0]["content"]
+    assert "NETFLIX" in system  # the snapshot comes from the session's store
+    assert "### get_accounts" in system  # and so does the tool catalogue
+
+
+def test_build_assistant_without_provider_lets_llmrouter_choose(session: ChatSession, db_path: Path):
+    calls: list[tuple[Any, ...]] = []
+
+    def llm_factory(*args: Any) -> Any:
+        calls.append(args)
+        return fake_llm([], provider="ollama")
+
+    factories = Factories(llm=llm_factory, open_store=store_opener(db_path), pluggy_client=FakePluggy)
+    build_assistant(factories, session, provider=None, model="", options=BuildOptions(enable_sql=None))
+    assert calls == [(None, "")]
 
 
 def test_build_assistant_unknown_provider(session: ChatSession, db_path: Path):
-    factories = Factories(llm=get_llm, open_store=store_opener(db_path), pluggy_client=FakePluggy)
-    build = build_assistant(
-        factories, session, provider="nope", model="", options=BuildOptions(think=False, enable_sql=None)
-    )
+    factories = Factories(llm=create_llm, open_store=store_opener(db_path), pluggy_client=FakePluggy)
+    build = build_assistant(factories, session, provider="nope", model="", options=BuildOptions(enable_sql=None))
+    assert build.assistant is None
+    error, hint = build.notices
+    assert error.level == "error"
+    assert "nope" in error.text
+    assert hint == Notice("info", t("cli.llm.hint"))
+
+
+def test_build_assistant_provider_not_usable(session: ChatSession, db_path: Path):
+    """A known provider whose credential, SDK or server is missing is a configuration error, not a crash."""
+
+    def unusable(*_args: Any) -> Any:
+        raise ProviderUnavailableError("anthropic: ANTHROPIC_API_KEY is not set")
+
+    factories = Factories(llm=unusable, open_store=store_opener(db_path), pluggy_client=FakePluggy)
+    build = build_assistant(factories, session, provider="anthropic", model="", options=BuildOptions(enable_sql=None))
     assert build == AssistantBuild(
-        assistant=None, notices=(Notice("error", t("llm.error.unknown_provider", provider="nope")),)
+        assistant=None,
+        notices=(Notice("error", "anthropic: ANTHROPIC_API_KEY is not set"), Notice("info", t("cli.llm.hint"))),
     )
-
-
-class RecordingLLM(FakeLLM):
-    """Records the notices already delivered when the (possibly slow) connection check starts."""
-
-    def __init__(self, delivered: list[Notice], **kwargs: Any) -> None:
-        super().__init__([], **kwargs)
-        self.delivered = delivered
-        self.seen_at_check: list[Notice] | None = None
-
-    def _verify_connection(self) -> bool:
-        self.seen_at_check = list(self.delivered)
-        return super()._verify_connection()
 
 
 @pytest.mark.parametrize(
     ("provider", "reachable", "levels"),
     [
-        ("ollama", False, ["info", "error", "info"]),
-        ("claude", False, ["info", "error", "info"]),
-        ("claude", True, ["info", "dim"]),
+        ("ollama", False, ["info", "error", "info", "info"]),
+        ("anthropic", False, ["info", "error", "info"]),
+        ("anthropic", True, ["info", "dim"]),
         ("ollama", True, ["info"]),
     ],
 )
@@ -247,16 +264,24 @@ def test_build_assistant_notifies_verifying_before_the_check(
     session: ChatSession, db_path: Path, provider: str, reachable: bool, levels: list[str]
 ):
     delivered: list[Notice] = []
-    llm = RecordingLLM(delivered, provider=provider, reachable=reachable)
+    seen_at_check: list[list[Notice]] = []
+    llm = fake_llm([], provider=provider, reachable=reachable)
+    original = llm.verify_connection
+
+    def recording() -> bool:
+        seen_at_check.append(list(delivered))  # what the user has already seen when the slow check starts
+        return original()
+
+    llm.verify_connection = recording  # type: ignore[method-assign]
     build = build_assistant(
         make_factories(db_path, llm=llm),
         session,
         provider=provider,
         model="",
-        options=BuildOptions(think=False, enable_sql=None),
+        options=BuildOptions(enable_sql=None),
         notify=delivered.append,
     )
-    assert llm.seen_at_check == [Notice("info", t("cli.llm.verifying", provider=provider, model="fake-model"))]
+    assert seen_at_check == [[Notice("info", t("cli.llm.verifying", provider=provider, model="fake-model"))]]
     assert tuple(delivered) == build.notices  # every notice streamed exactly once, in the returned order
     assert [notice.level for notice in delivered] == levels
     assert (build.assistant is not None) is reachable
@@ -264,17 +289,18 @@ def test_build_assistant_notifies_verifying_before_the_check(
 
 def test_build_assistant_notifies_factory_error(session: ChatSession, db_path: Path):
     delivered: list[Notice] = []
-    factories = Factories(llm=get_llm, open_store=store_opener(db_path), pluggy_client=FakePluggy)
+    factories = Factories(llm=create_llm, open_store=store_opener(db_path), pluggy_client=FakePluggy)
     build = build_assistant(
         factories,
         session,
         provider="nope",
         model="",
-        options=BuildOptions(think=False, enable_sql=None),
+        options=BuildOptions(enable_sql=None),
         notify=delivered.append,
     )
     assert build.assistant is None
-    assert tuple(delivered) == build.notices == (Notice("error", t("llm.error.unknown_provider", provider="nope")),)
+    assert tuple(delivered) == build.notices
+    assert delivered[0].level == "error"
 
 
 # ---------------------------------------------------------------------------
@@ -284,11 +310,11 @@ def test_build_assistant_notifies_factory_error(session: ChatSession, db_path: P
 
 def _assistant(session: ChatSession, db_path: Path, turns: list[Any]) -> Any:
     build = build_assistant(
-        make_factories(db_path, llm=FakeLLM(turns, provider="ollama")),
+        make_factories(db_path, llm=fake_llm(turns, provider="ollama")),
         session,
         provider="ollama",
         model="",
-        options=BuildOptions(think=False, enable_sql=None),
+        options=BuildOptions(enable_sql=None),
     )
     return build.assistant
 
@@ -304,10 +330,13 @@ def test_run_command_reset_and_history(session: ChatSession, db_path: Path):
     history = run_command("history", assistant, session, _no_sync)
     assert history == (
         Notice("info", f"1. [USER] {question[:100]}…"),
-        Notice("info", "2. [ASSISTANT] …"),
+        Notice("info", "2. [ASSISTANT] Resposta curta"),
     )
+    assert not any(
+        "SYSTEM" in notice.text or "NETFLIX" in notice.text for notice in history
+    )  # prompt + snapshot stay hidden
     assert run_command("reset", assistant, session, _no_sync) == (Notice("info", t("chat.reset")),)
-    assert assistant.chat.get_history() == []
+    assert [m["role"] for m in assistant.chat.get_history()] == ["system"]
     assert run_command("history", assistant, session, _no_sync) == (Notice("info", t("chat.history_empty")),)
 
 
@@ -346,7 +375,7 @@ def test_run_command_sync_reopens_the_store_and_resets(
     assert transactions[0] > 0
     assert session.store is not before
     assert session.store.counts()["transactions"] > 0  # the reopened read-only store works
-    assert assistant.chat.get_history() == []
+    assert [m["role"] for m in assistant.chat.get_history()] == ["system"]
 
 
 def test_resync_reopens_even_when_the_sync_raises(session: ChatSession):
@@ -383,7 +412,7 @@ def test_run_sync_no_credentials(monkeypatch: pytest.MonkeyPatch):
         raise AssertionError("the store must not be opened without credentials")
 
     recorder = Recorder()
-    factories = Factories(llm=get_llm, open_store=open_store, pluggy_client=FakePluggy)
+    factories = Factories(llm=create_llm, open_store=open_store, pluggy_client=FakePluggy)
     assert sync_with(factories, recorder) == 1
     assert recorder.events == [
         Notice(
@@ -458,7 +487,7 @@ def test_run_sync_locked_database(tmp_path: Path, use_language: UseLanguage):
         raise duckdb.IOException("Could not set lock on file")
 
     recorder = Recorder()
-    factories = Factories(llm=get_llm, open_store=locked, pluggy_client=FakePluggy)
+    factories = Factories(llm=create_llm, open_store=locked, pluggy_client=FakePluggy)
     assert sync_with(factories, recorder) == 1
     (notice,) = recorder.notices
     assert recorder.items == []
