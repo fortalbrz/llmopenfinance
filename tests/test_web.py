@@ -2,7 +2,9 @@
 
 import json
 import logging
+import os
 import re
+import socket
 import threading
 from collections.abc import Callable, Iterator
 from dataclasses import replace
@@ -1471,47 +1473,142 @@ def test_serve_passes_waitress_limits(db_path: Path):
 
 
 def test_serve_defaults_to_waitress(db_path: Path, monkeypatch: pytest.MonkeyPatch):
-    import socket
-
     import waitress
 
     seen: list[dict[str, Any]] = []
+    checked: list[tuple[str, int]] = []
     monkeypatch.setattr(waitress, "serve", lambda _app, **kwargs: seen.append(kwargs))
+    monkeypatch.setattr(web, "check_address", lambda host, port: checked.append((host, port)))
     context = make_ctx(db_path)
-    with socket.socket() as probe:  # a free port: serve() checks that it can bind before it calls Waitress
-        probe.bind(("127.0.0.1", 0))
-        context.port = probe.getsockname()[1]
     try:
         web.serve(context)
     finally:
         context.session.close()
     assert seen[0]["threads"] == 4
+    assert checked == [("127.0.0.1", 8000)]  # the race guard runs before Waitress binds
 
 
-def test_serve_refuses_a_port_that_is_in_use(db_path: Path, monkeypatch: pytest.MonkeyPatch):
-    import socket
-
+def test_serve_does_not_start_waitress_when_the_address_is_taken(db_path: Path, monkeypatch: pytest.MonkeyPatch):
     import waitress
 
     started: list[object] = []
     monkeypatch.setattr(waitress, "serve", lambda *_a, **_k: started.append(1))
+
+    def refuse(_host: str, _port: int) -> None:
+        raise OSError("in use")
+
+    monkeypatch.setattr(web, "check_address", refuse)
     context = make_ctx(db_path)
-    with socket.socket() as listener:
-        listener.bind(("127.0.0.1", 0))
-        listener.listen()
-        context.port = listener.getsockname()[1]
-        try:
-            with pytest.raises(OSError):
-                web.serve(context)
-        finally:
-            context.session.close()
-    assert started == []
-
-
-def test_serve_refuses_an_unresolvable_host(db_path: Path):
-    context = make_ctx(db_path, host="no-such-host.invalid")
     try:
-        with pytest.raises(OSError):
+        with pytest.raises(OSError, match="in use"):
             web.serve(context)
     finally:
         context.session.close()
+    assert started == []
+
+
+def waitress_like_listener(host: str, family: int = socket.AF_INET) -> socket.socket:
+    """A listening socket bound as Waitress binds: ``SO_REUSEADDR`` (``IPV6_V6ONLY`` on IPv6), on a free port."""
+    listener = socket.socket(family)
+    listener.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+    if family == socket.AF_INET6:
+        listener.setsockopt(socket.IPPROTO_IPV6, socket.IPV6_V6ONLY, 1)
+    listener.bind((host, 0))
+    listener.listen()
+    return listener
+
+
+def test_check_address_accepts_a_free_port():
+    with socket.socket() as spare:
+        spare.bind(("127.0.0.1", 0))
+        port = spare.getsockname()[1]
+    web.check_address("127.0.0.1", port)
+    web.check_address("[127.0.0.1]", port)
+
+
+def test_check_address_refuses_a_port_held_like_waitress_holds_it():
+    with waitress_like_listener("127.0.0.1") as listener:
+        port = listener.getsockname()[1]
+        with pytest.raises(OSError):  # SO_REUSEADDR on both sides would let this through on Windows
+            web.check_address("127.0.0.1", port)
+
+
+def test_check_address_refuses_an_unresolvable_host():
+    with pytest.raises(OSError):
+        web.check_address("no-such-host.invalid", 8000)
+
+
+def test_check_address_probes_every_resolved_address(monkeypatch: pytest.MonkeyPatch):
+    """``localhost`` resolves to several addresses and Waitress binds them all: one taken address is enough."""
+    with waitress_like_listener("127.0.0.1") as listener:
+        port = listener.getsockname()[1]
+        free_info = (socket.AF_INET, socket.SOCK_STREAM, 0, "", ("127.0.0.2", port))
+        taken_info = (socket.AF_INET, socket.SOCK_STREAM, 0, "", ("127.0.0.1", port))
+        monkeypatch.setattr(socket, "getaddrinfo", lambda *_a, **_k: [free_info, taken_info])
+        with pytest.raises(OSError):
+            web.check_address("localhost", port)
+        monkeypatch.setattr(socket, "getaddrinfo", lambda *_a, **_k: [free_info])
+        web.check_address("localhost", port)
+
+
+@pytest.mark.skipif(os.name != "nt", reason="only Windows lets a wildcard bind sit beside a specific one")
+def test_check_address_refuses_a_wildcard_beside_a_specific_holder():
+    with waitress_like_listener("127.0.0.1") as listener, pytest.raises(OSError):
+        web.check_address("0.0.0.0", listener.getsockname()[1])
+
+
+@pytest.mark.skipif(not socket.has_ipv6, reason="no IPv6")
+def test_check_address_refuses_a_port_held_on_ipv6():
+    try:
+        listener = waitress_like_listener("::1", socket.AF_INET6)
+    except OSError:
+        pytest.skip("no IPv6 loopback")
+    with listener:
+        with pytest.raises(OSError):
+            web.check_address("::1", listener.getsockname()[1])
+        with pytest.raises(OSError):
+            web.check_address("[::1]", listener.getsockname()[1])
+
+
+@pytest.mark.parametrize(
+    ("host", "loopback", "wildcard"),
+    [
+        ("127.0.0.1", True, False),
+        ("127.0.0.2", True, False),
+        ("localhost", True, False),
+        ("LocalHost", True, False),
+        ("::1", True, False),
+        ("[::1]", True, False),
+        ("0.0.0.0", False, True),
+        ("::", False, True),
+        ("[::]", False, True),
+        ("0:0:0:0:0:0:0:0", False, True),
+        ("192.168.1.20", False, False),
+        ("example.com", False, False),
+        ("", False, False),
+    ],
+)
+def test_host_classification(host: str, loopback: bool, wildcard: bool):
+    assert web.is_loopback_host(host) is loopback
+    assert web.is_wildcard_host(host) is wildcard
+
+
+@pytest.mark.parametrize(
+    ("host", "shown"),
+    [
+        ("127.0.0.1", "127.0.0.1"),
+        ("0.0.0.0", "127.0.0.1"),
+        ("::", "[::1]"),  # Waitress binds `::` IPv6-only, so the IPv4 loopback would not reach it
+        ("::1", "[::1]"),
+        ("[::1]", "[::1]"),
+        ("fe80::1", "[fe80::1]"),
+        ("example.com", "example.com"),
+    ],
+)
+def test_server_url(host: str, shown: str):
+    assert web.server_url(host, 8123, "tok") == f"http://{shown}:8123/?token=tok"
+
+
+def test_normalize_host():
+    assert web.normalize_host(" [::1] ") == "::1"
+    assert web.normalize_host("127.0.0.1") == "127.0.0.1"

@@ -192,7 +192,9 @@ sincronizados via Open Finance (Pluggy) em um banco local. Regras:
         "Defina {id_var} (clientId) e {secret_var} (clientSecret) da sua aplicação em dashboard.pluggy.ai."
     ),
     "cli.sync.db_locked": "Banco local em uso por outra sessão do llmopenfinance ({error}); sincronização ignorada.",
-    "cli.sync.no_items": "Nenhuma conexão registrada. Use 'llmopenfinance connect' ou 'llmopenfinance items add <item-id>'.",
+    "cli.sync.no_items": (
+        "Nenhuma conexão registrada. Use 'llmopenfinance connect' ou 'llmopenfinance items add <item-id>'."
+    ),
     "cli.sync.auth_failed": "Falha ao autenticar na Pluggy: {error}",
     "cli.sync.start": "Sincronizando dados da Pluggy…",
     "cli.sync.done": "Sincronização concluída: {ok} ok, {failed} com falha.",

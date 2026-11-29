@@ -188,7 +188,9 @@ Open Finance (Pluggy) into a local database. Rules:
         "Set {id_var} (clientId) and {secret_var} (clientSecret) from your application at dashboard.pluggy.ai."
     ),
     "cli.sync.db_locked": "Local database in use by another llmopenfinance session ({error}); sync skipped.",
-    "cli.sync.no_items": "No connections registered. Use 'llmopenfinance connect' or 'llmopenfinance items add <item-id>'.",
+    "cli.sync.no_items": (
+        "No connections registered. Use 'llmopenfinance connect' or 'llmopenfinance items add <item-id>'."
+    ),
     "cli.sync.auth_failed": "Failed to authenticate with Pluggy: {error}",
     "cli.sync.start": "Syncing Pluggy data…",
     "cli.sync.done": "Sync finished: {ok} ok, {failed} failed.",

@@ -1,5 +1,6 @@
 """End-to-end CLI tests with Typer's CliRunner, a fake Pluggy client and a scripted LLM."""
 
+import contextlib
 import io
 import logging
 import os
@@ -404,7 +405,10 @@ def test_en_sync_downloads_and_reports(env, use_language: UseLanguage):
 def test_en_sync_messages_before_the_download(env, use_language: UseLanguage):
     use_language("en")
     no_items = run(env, "sync")
-    assert "No connections registered. Use 'llmopenfinance connect' or 'llmopenfinance items add <item-id>'." in no_items.output
+    assert (
+        "No connections registered. Use 'llmopenfinance connect' or 'llmopenfinance items add <item-id>'."
+        in no_items.output
+    )
     run(env, "items", "add", ITEM_ID, "--no-verify")
     env["pluggy"].fail["authenticate"] = PluggyError("unauthorized", 401)
     failed = run(env, "sync")
@@ -1129,11 +1133,18 @@ TOKEN_URL = re.compile(r"http://[\w.\[\]:]+/\?token=([\w-]+)")
 
 
 class Served:
-    """Records the ``waitress.serve`` call; ``error`` is raised instead of serving."""
+    """Records the ``waitress.serve`` call (``error`` is raised instead of serving) and the address checks."""
 
     def __init__(self) -> None:
         self.calls: list[tuple[Any, dict[str, Any]]] = []
         self.error: BaseException | None = None
+        self.checked: list[tuple[str, int]] = []
+        self.check_error: OSError | None = None
+
+    def check(self, host, port):
+        self.checked.append((host, port))
+        if self.check_error is not None:
+            raise self.check_error
 
     def __call__(self, app, **kwargs):
         self.calls.append((app, kwargs))
@@ -1145,8 +1156,11 @@ class Served:
 def served(monkeypatch) -> Served:
     import waitress
 
+    from llmopenfinance import web
+
     recorder = Served()
     monkeypatch.setattr(waitress, "serve", recorder)
+    monkeypatch.setattr(web, "check_address", recorder.check)  # hermetic: no real socket is probed
     return recorder
 
 
@@ -1253,6 +1267,7 @@ def test_server_port_in_use_is_clean(server_env, served):
     assert len(lines) == 1
     assert "127.0.0.1" in lines[0]
     assert "8123" in lines[0]
+    assert served.checked[0] == ("127.0.0.1", 8123)  # the pre-check passed; the race still ends cleanly
 
 
 def test_server_non_loopback_warning(server_env, served):
@@ -1279,10 +1294,63 @@ def test_server_specific_non_loopback_host_warns_without_wildcard_text(server_en
     assert "somente o token" not in result.output
 
 
-def test_server_ipv6_hosts_are_bracketed_in_the_url(server_env):
-    assert "http://[::1]:8000/?token=" in run(server_env, "server", "--no-sync", "--host", "::1").output
-    wildcard = run(server_env, "server", "--no-sync", "--host", "::").output
-    assert "http://127.0.0.1:8000/?token=" in wildcard
+@pytest.mark.parametrize(
+    ("host", "shown"),
+    [
+        ("::1", "[::1]"),
+        ("[::1]", "[::1]"),  # brackets are accepted and not doubled
+        ("::", "[::1]"),  # Waitress binds `::` IPv6-only, so 127.0.0.1 would not reach it
+        ("0.0.0.0", "127.0.0.1"),
+        ("127.0.0.2", "127.0.0.2"),
+    ],
+)
+def test_server_url_host_per_bind(server_env, served, host, shown):
+    result = run(server_env, "server", "--no-sync", "--host", host)
+    assert result.exit_code == 0, result.output
+    assert f"http://{shown}:8000/?token=" in result.output
+    assert "[[" not in result.output
+    assert served.checked[0] == (host.strip("[]"), 8000)  # serve() checks again, as the race guard
+    assert served.calls[0][1]["host"] == host.strip("[]")  # Waitress gets the bare address
+
+
+@pytest.mark.parametrize("host", ["127.0.0.2", "[::1]", "LOCALHOST"])
+def test_server_loopback_variants_have_no_warning(server_env, host):
+    result = run(server_env, "server", "--no-sync", "--host", host)
+    assert result.exit_code == 0, result.output
+    assert "HTTP" not in result.output
+
+
+def test_server_ipv6_wildcard_warns(server_env):
+    result = run(server_env, "server", "--no-sync", "--host", "::")
+    assert "somente o token" in result.output
+    assert "HTTP" in result.output
+
+
+def test_server_missing_waitress(server_env, served, browser, monkeypatch):
+    run(server_env, "items", "add", ITEM_ID, "--no-verify")
+    monkeypatch.setitem(sys.modules, "waitress", None)
+    result = run(server_env, "server")  # sync is on: it must not even start
+    assert result.exit_code == 1
+    assert "--extra web" in result.output
+    assert "Traceback" not in result.output
+    assert "?token=" not in result.output
+    assert server_env["pluggy"].calls == []
+    assert browser == []
+    assert served.calls == []
+
+
+def test_server_bind_failure_announces_nothing(server_env, served, browser):
+    served.check_error = OSError("Address already in use")
+    result = run(server_env, "server", "--no-sync", "--port", "8123")
+    assert result.exit_code == 1
+    assert "?token=" not in result.output  # no URL: the user must not be sent to another server's page
+    assert "http://" not in result.output
+    assert browser == []
+    assert served.calls == []
+    assert "Traceback" not in result.output
+    lines = [line for line in result.output.splitlines() if "Address already in use" in line]
+    assert len(lines) == 1
+    assert "127.0.0.1:8123" in lines[0]
 
 
 def test_server_syncs_before_serving(server_env, served):
@@ -1336,6 +1404,36 @@ def test_server_context_failure_is_clean(server_env, served, monkeypatch):
     assert result.exit_code == 1
     assert "Traceback" not in result.output
     assert len([line for line in result.output.splitlines() if "store-exploded" in line]) == 1
+    assert served.calls == []
+
+
+@contextlib.contextmanager
+def fresh_root_logging():
+    """Let the CLI's own ``logging.basicConfig`` run: pytest's root handlers would turn it into a no-op."""
+    root = logging.getLogger()
+    handlers, level = root.handlers[:], root.level
+    root.handlers[:] = []
+    try:
+        yield
+    finally:
+        root.handlers[:] = handlers
+        root.setLevel(level)
+
+
+@pytest.mark.parametrize(("flags", "traceback"), [([], False), (["--verbose"], True)])
+def test_server_context_failure_traceback_only_with_verbose(server_env, served, monkeypatch, flags, traceback):
+    from llmopenfinance import web
+
+    def boom(**_kwargs):
+        raise RuntimeError("store-exploded")
+
+    monkeypatch.setattr(web, "WebContext", boom)
+    with fresh_root_logging():
+        result = runner.invoke(cli.app, [*flags, "--db", server_env["db"], "server", "--no-sync"])
+    assert result.exit_code == 1
+    assert ("Traceback" in result.output) is traceback
+    assert "Could not build the web context (RuntimeError)" in result.output  # the one ERROR record: type name only
+    assert "store-exploded" in result.output
     assert served.calls == []
 
 

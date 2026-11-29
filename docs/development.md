@@ -63,7 +63,7 @@ The command prints `http://127.0.0.1:8000/?token=...` and opens it. Then check:
 4. Reload the tab: the text turns reappear. Open a second tab on the printed URL: it shows the same conversation.
 5. While an answer is streaming, send another message from the second tab: it is refused as busy, and the status line still updates.
 6. Open `http://127.0.0.1:8000/` in a private window (no cookie): the reply is a JSON "access denied", not the page. `curl -H "Host: evil.example" http://127.0.0.1:8000/` gets 400.
-7. Press Ctrl+C in the terminal: the server stops with a goodbye line. Start a second server on the same port while the first runs: one error line naming host and port, exit status 1.
+7. Press Ctrl+C in the terminal: the server stops with a goodbye line. Start a second server on the same port while the first runs: one error line naming host and port, no URL, no browser window, exit status 1.
 8. `LLMOPENFINANCE_LANG=en` shows the page and the messages in English. `--host 0.0.0.0` prints the plain-HTTP warning.
 
 Delete `smoke.duckdb` afterwards.

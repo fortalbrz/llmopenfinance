@@ -23,7 +23,7 @@ import sys
 import warnings
 import webbrowser
 from collections.abc import Callable
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from types import ModuleType
 from typing import Annotated, Any
@@ -101,8 +101,6 @@ _state = _State()
 
 # Seam for tests: the browser is never opened from them.
 _open_browser = webbrowser.open
-_LOOPBACK_HOSTS = frozenset({"127.0.0.1", "localhost", "::1"})
-_WILDCARD_HOSTS = frozenset({"0.0.0.0", "::"})
 
 app = typer.Typer(
     name="llmopenfinance",
@@ -430,44 +428,47 @@ class ServerOptions:
 def _load_web() -> ModuleType | None:
     """Import the web module, which needs the optional ``web`` extra (Flask, Waitress).
 
+    Waitress is imported by ``web.serve`` only, so it is checked here too: a missing one must fail before any sync.
+
     Returns:
         ModuleType | None: ``llmopenfinance.web``, or ``None`` after printing the install hint when it is missing.
     """
     try:
+        importlib.import_module("waitress")
         return importlib.import_module("llmopenfinance.web")
     except ImportError:
         ui.show_notice(Notice("error", t("cli.server.missing_extra")))
         return None
 
 
-def _server_url(host: str, port: int, token: str) -> str:
-    """Build the URL the browser opens: wildcard hosts are reached through the loopback name, IPv6 in brackets.
-
-    Args:
-        host: The ``--host`` value.
-        port: The port.
-        token: The per-launch token.
-
-    Returns:
-        str: ``http://<host>:<port>/?token=<token>``.
-    """
-    shown = "127.0.0.1" if host in _WILDCARD_HOSTS else f"[{host}]" if ":" in host else host
-    return f"http://{shown}:{port}/?token={token}"
-
-
-def _announce_server(host: str, url: str) -> None:
+def _announce_server(web: ModuleType, host: str, url: str) -> None:
     """Print the URL (the only place the token is shown) and, off loopback, the plain-HTTP warning.
 
     Args:
+        web: The imported ``llmopenfinance.web`` (its host classification decides the warnings).
         host: The ``--host`` value.
         url: The tokened URL.
     """
     ui.show_notice(Notice("ok", t("cli.server.url", url=url)))
-    if host.lower() in _LOOPBACK_HOSTS:
+    if web.is_loopback_host(host):
         return
     ui.show_notice(Notice("warn", t("cli.server.warn_plain_http", host=host)))
-    if host in _WILDCARD_HOSTS:
+    if web.is_wildcard_host(host):
         ui.show_notice(Notice("warn", t("cli.server.warn_wildcard", host=host)))
+
+
+def _bind_failed(options: ServerOptions, error: OSError) -> int:
+    """Print the one-line bind error.
+
+    Args:
+        options: The ``server`` options.
+        error: What the OS said (address in use, permission, unresolvable host).
+
+    Returns:
+        int: ``1``.
+    """
+    ui.show_notice(Notice("error", t("cli.server.bind_failed", host=options.host, port=options.port, error=error)))
+    return 1
 
 
 def _web_context(web: ModuleType, session: ChatSession, assistant: Any, options: ServerOptions) -> Any:
@@ -495,7 +496,9 @@ def _web_context(web: ModuleType, session: ChatSession, assistant: Any, options:
             model=assistant.chat.model,
         )
     except Exception as exc:
-        logger.exception("Could not build the web context")
+        # No logger.exception: through the CLI's handler it would print a traceback; the details are INFO (``-v``).
+        logger.error("Could not build the web context (%s)", type(exc).__name__)  # ruff: ignore[error-instead-of-exception] — see above
+        logger.info("Web context failure details", exc_info=True)
         ui.show_notice(Notice("error", t("cli.server.context_failed", error=exc)))
         return None
 
@@ -515,9 +518,8 @@ def _serve(web: ModuleType, ctx: Any, options: ServerOptions) -> int:
         web.serve(ctx, threads=options.threads)
     except KeyboardInterrupt:
         pass  # Waitress may also swallow Ctrl+C and return; both end here
-    except OSError as exc:
-        ui.show_notice(Notice("error", t("cli.server.bind_failed", host=options.host, port=options.port, error=exc)))
-        return 1
+    except OSError as exc:  # the address was free when checked; this is the race
+        return _bind_failed(options, exc)
     ui.show_notice(Notice("info", "\n" + t("chat.goodbye")))
     return 0
 
@@ -536,6 +538,7 @@ def _handle_server(options: ServerOptions) -> int:
     web = _load_web()
     if web is None:
         return 1
+    options = replace(options, host=web.normalize_host(options.host))
     _maybe_sync(sync=options.sync)
     session = _ChatSession(_open_store)
     try:
@@ -547,8 +550,12 @@ def _handle_server(options: ServerOptions) -> int:
         ctx = _web_context(web, session, assistant, options)
         if ctx is None:
             return 1
-        url = _server_url(options.host, options.port, ctx.token)  # printed once, never logged
-        _announce_server(options.host, url)
+        try:
+            web.check_address(options.host, options.port)  # before the URL: never send the browser to another server
+        except OSError as exc:
+            return _bind_failed(options, exc)
+        url = web.server_url(options.host, options.port, ctx.token)  # printed once, never logged
+        _announce_server(web, options.host, url)
         if options.open_browser:
             with contextlib.suppress(Exception):  # a missing browser must not stop the server
                 _open_browser(url)
