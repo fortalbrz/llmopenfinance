@@ -1,7 +1,7 @@
 # llm open finance
 
 Converse com os dados dos seus próprios bancos direto do terminal. O `llmopenfinance` é um chat de com um assistente financeiro baseado em LLM
-(**Claude**, **Codex**, **Gemini** (sem API pagas, apenas com login OAuth) ou um modelo local do **Ollama** / **llama.cpp**, tudo por meio do [llmrouter](https://github.com/fortalbrz/llmrouter)). Ele responde perguntas sobre suas contas, cartões de crédito, investimentos e empréstimos, usando dados obtidos por:
+(**Claude**, **Codex**, **Gemini** (sem API pagas, apenas com login OAuth) ou um modelo local do **Ollama** / **llama.cpp**, tudo por meio do [pyllmrouter](https://github.com/fortalbrz/pyllmrouter)). Ele responde perguntas sobre suas contas, cartões de crédito, investimentos e empréstimos, usando dados obtidos por:
 
  - **Open Finance Brasil** via [Pluggy](https://pluggy.ai).
  - **Open Finance Estados Unidos** via [Teller](https://teller.io/).
@@ -131,9 +131,9 @@ uv run llmopenfinance --provider ollama --model qwen3.5:9b   # 100% local
 
 ## Provedores de LLM
 
-A camada de LLM é o [llmrouter](https://github.com/fortalbrz/llmrouter), o único serviço de LLM usado por este projeto
+A camada de LLM é o [pyllmrouter](https://github.com/fortalbrz/pyllmrouter), o único serviço de LLM usado por este projeto
 (ele é instalado do GitHub junto com o projeto: `uv sync`). Escolha o provedor com `--provider <nome>`, com a variável
-`LLMOPENFINANCE_PROVIDER`, ou omita para o llmrouter detectar automaticamente.
+`LLMOPENFINANCE_PROVIDER`, ou omita para o pyllmrouter detectar automaticamente.
 
 | `--provider` | Backend | Requer |
 |---|---|---|
@@ -149,14 +149,14 @@ A camada de LLM é o [llmrouter](https://github.com/fortalbrz/llmrouter), o úni
 - **Escolhido explicitamente** (`--provider` ou `LLMOPENFINANCE_PROVIDER`): esse provedor é usado, nunca trocado. Um
   nome desconhecido encerra o programa com código 2 e a lista de nomes válidos; um provedor inutilizável (sem chave,
   SDK ou servidor) é informado antes de o chat começar.
-- **Não escolhido** (ou `auto`): o llmrouter lê a própria variável `LLMROUTER_PROVIDER` e, na falta dela, testa os
+- **Não escolhido** (ou `auto`): o pyllmrouter lê a própria variável `LLMROUTER_PROVIDER` e, na falta dela, testa os
   provedores na ordem da tabela e usa o primeiro que funcionar. Uma máquina com `ANTHROPIC_API_KEY` definida escolhe,
   portanto, o Claude; use `--provider ollama` para ficar local.
 - `--model` (ou a variável do próprio provedor, como `OLLAMA_MODEL`) escolhe o modelo; vazio significa o padrão do
   provedor.
-- `uv run llmrouter providers` mostra por que cada provedor está ou não disponível; `uv run llmrouter describe` lista
+- `uv run pyllmrouter providers` mostra por que cada provedor está ou não disponível; `uv run pyllmrouter describe` lista
   todos os aliases.
-- O llmrouter é uma API de chat em texto simples, então as ferramentas são chamadas por um pequeno protocolo de texto,
+- O pyllmrouter é uma API de chat em texto simples, então as ferramentas são chamadas por um pequeno protocolo de texto,
   igual em todos os provedores (veja [docs/architecture.md](docs/architecture.md#how-tools-are-called)). Modelos locais
   pequenos o seguem com menos confiabilidade que os modelos hospedados grandes.
 
@@ -172,7 +172,7 @@ A camada de LLM é o [llmrouter](https://github.com/fortalbrz/llmrouter), o úni
 | `llmopenfinance connect [--sandbox]` | Conecta contas pelo widget Pluggy Connect em uma página local |
 | `llmopenfinance items add/list/remove` | Gerencia os item ids da Pluggy registrados |
 
-Opções globais: `--provider <provedor do llmrouter>|auto`, `--model <id>`, `--db <arquivo>`, `-v`.
+Opções globais: `--provider <provedor do pyllmrouter>|auto`, `--model <id>`, `--db <arquivo>`, `-v`.
 Veja [docs/usage.md](docs/usage.md) para a referência completa.
 
 ## Idioma
@@ -220,7 +220,7 @@ Segurança, em resumo (detalhes em [docs/usage.md](docs/usage.md#server)):
 ## Como funciona
 
 ```text
-API Pluggy ──sync──▶ DuckDB (local) ──somente leitura──▶ ferramentas ◀──chamadas de ferramentas── LLM (qualquer provedor do llmrouter)
+API Pluggy ──sync──▶ DuckDB (local) ──somente leitura──▶ ferramentas ◀──chamadas de ferramentas── LLM (qualquer provedor do pyllmrouter)
                           │                                                                       ▲
                           └──── resumo financeiro (agregados) ────────────────────────────────────┘ prompt de sistema
 ```
@@ -253,7 +253,7 @@ fica em `~/.llmopenfinance/finance.duckdb` (altere com `--db` ou `LLMOPENFINANCE
 uv run ruff format . ; uv run ruff check . ; uv run pyrefly check ; uv run pytest
 ```
 
-Os testes usam payloads sintéticos da Pluggy, `httpx.MockTransport` e um chat do llmrouter com backend roteirizado, então nunca acessam a rede.
+Os testes usam payloads sintéticos da Pluggy, `httpx.MockTransport` e um chat do pyllmrouter com backend roteirizado, então nunca acessam a rede.
 O limite mínimo de cobertura é de 90%. Veja [AGENTS.md](AGENTS.md).
 
 
@@ -261,11 +261,11 @@ O limite mínimo de cobertura é de 90%. Veja [AGENTS.md](AGENTS.md).
 
 - **[Jorge Albuquerque](mailto:quantamentalguy@gmail.com)**, Ph.D. [[LinkedIn](https://www.linkedin.com/in/jorgealbuquerque)] [[X](https://x.com/quantamentalguy)]
 - GitHub: [fortalbrz/llmopenfinance](https://github.com/fortalbrz/llmopenfinance)
-- Companion project: [fortalbrz/llmrouter](https://github.com/fortalbrz/llmrouter) (Camada de LLM, reutilizável em outros projetos)
+- Companion project: [fortalbrz/pyllmrouter](https://github.com/fortalbrz/pyllmrouter) (Camada de LLM, reutilizável em outros projetos)
 - Também confira o projeto [ollama2cpp](https://github.com/fortalbrz/ollama2cpp) para um migração simples e otimizada do servidor LLM local [Ollama](https://ollama.com/) para [llamma-cpp](https://llama-cpp.com/) (aumente a taxa de geração de tokens local com tunning)
 
 ## Licença
 
 [MIT](LICENSE)
 
-O projeto complementar [llmrouter](https://github.com/fortalbrz/llmrouter) também está sob a licença MIT.
+O projeto complementar [pyllmrouter](https://github.com/fortalbrz/pyllmrouter) também está sob a licença MIT.

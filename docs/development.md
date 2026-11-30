@@ -15,12 +15,12 @@ filled with the synthetic test dataset. This never touches your real bank data:
 ```powershell
 uv run python -c "from tests.conftest import populate; from llmopenfinance.store import FinanceStore; s = FinanceStore('smoke.duckdb'); populate(s); s.close()"
 
-uv run llmrouter providers                       # which providers work on this machine
+uv run pyllmrouter providers                       # which providers work on this machine
 uv run llmopenfinance --db smoke.duckdb ask "Quais assinaturas eu tenho?"
 uv run llmopenfinance --provider ollama --db smoke.duckdb ask "Liste as 3 maiores despesas de novembro de 2026."
 ```
 
-Without `--provider`, llmrouter picks the first working provider; a hosted one receives the synthetic data, which is fine
+Without `--provider`, pyllmrouter picks the first working provider; a hosted one receives the synthetic data, which is fine
 here but would not be for your real database. Try more than one provider: the text tool protocol is the part that
 depends on the model, and a server-side parser can interfere with it (for example, `<tool_call>` tags are intercepted
 by Ollama for Qwen models, which is why the protocol uses `<fn_call>`). If a model never calls tools, run the same

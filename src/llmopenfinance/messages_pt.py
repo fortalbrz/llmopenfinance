@@ -159,7 +159,7 @@ bloco {open}.
     "cli.app.help": "Assistente financeiro no terminal — converse com seus dados de Open Finance (Pluggy).",
     "cli.items.help": "Gerencia as conexões (itens) Pluggy sincronizadas.",
     "cli.option.verbose": "Saída detalhada (logs INFO)",
-    "cli.option.provider": "Provedor de LLM (llmrouter): {providers}. Padrão: detecção automática",
+    "cli.option.provider": "Provedor de LLM (pyllmrouter): {providers}. Padrão: detecção automática",
     "cli.option.model": "Modelo (vazio = padrão do provedor)",
     "cli.option.db": "Arquivo DuckDB local",
     "cli.option.version": "Mostra a versão",
@@ -213,7 +213,7 @@ bloco {open}.
         "Aviso: com {provider}, o resumo financeiro e os resultados das consultas são enviados ao serviço desse "
         "provedor. Use --provider ollama (ou llamacpp) para manter tudo local."
     ),
-    "cli.llm.hint": "Rode 'llmrouter providers' para ver o que cada provedor exige, ou escolha outro com --provider.",
+    "cli.llm.hint": "Rode 'pyllmrouter providers' para ver o que cada provedor exige, ou escolha outro com --provider.",
     "cli.status.database": "Banco local: {path}",
     "cli.status.last_sync": "Última sincronização: {when}",
     "cli.status.never": "nunca",
@@ -312,7 +312,7 @@ bloco {open}.
     "web.ui.conversation_reset_failed": "Sincronização falhou; usando os dados locais (conversa reiniciada).",
     "cli.epilog": (
         "Variáveis de ambiente:\n"
-        "{provider:<25}provedor de LLM padrão (nome do llmrouter ou auto)\n"
+        "{provider:<25}provedor de LLM padrão (nome do pyllmrouter ou auto)\n"
         "{db:<25}arquivo DuckDB local\n"
         "{lang:<25}idioma: pt-BR | en\n"
         "{user:<25}clientId da aplicação Pluggy\n"

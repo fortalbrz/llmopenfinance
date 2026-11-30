@@ -10,7 +10,7 @@ readme = "README.md"
 requires-python = ">=3.12"
 authors = [{ name = "Jorge Albuquerque" }]
 license = { text = "MIT" }
-keywords = ["open finance", "pluggy", "llm", "llmrouter", "ollama", "claude", "duckdb", "personal finance"]
+keywords = ["open finance", "pluggy", "llm", "pyllmrouter", "ollama", "claude", "duckdb", "personal finance"]
 classifiers = [
     "Development Status :: 3 - Alpha",
     "Environment :: Console",
@@ -20,7 +20,7 @@ classifiers = [
 dependencies = [
     "duckdb>=2.0.1",
     "httpx>=0.28.1",
-    "llmrouter[all] @ git+https://github.com/fortalbrz/llmrouter.git",
+    "pyllmrouter[all]>=0.4.2",
     "rich>=15.0.0",
     "typer>=0.29.2",
 ]

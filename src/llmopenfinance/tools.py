@@ -77,7 +77,7 @@ class ToolSpec:
     handler: Handler
 
     def describe(self) -> str:
-        """Render for the system prompt (llmrouter has no native tool calling).
+        """Render for the system prompt (pyllmrouter has no native tool calling).
 
         Returns:
             str: A heading with the tool name, its description and the JSON Schema of its arguments.

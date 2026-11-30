@@ -1,4 +1,4 @@
-"""Tests for the provider-agnostic assistant loop, over a real llmrouter chat with a scripted backend."""
+"""Tests for the provider-agnostic assistant loop, over a real pyllmrouter chat with a scripted backend."""
 
 import hashlib
 import re
@@ -180,7 +180,7 @@ def test_empty_reply_is_an_error_not_an_answer(con: Any):
 
 
 def test_backend_exception_becomes_an_assistant_error(con: Any):
-    """Llmrouter wraps any backend failure in ``LLMError``, so the chat never crashes on a provider bug."""
+    """Pyllmrouter wraps any backend failure in ``LLMError``, so the chat never crashes on a provider bug."""
     chat, assistant = make(con, [RuntimeError("bug")])
     events = list(assistant.ask("x"))
     assert isinstance(events[0], AssistantError)

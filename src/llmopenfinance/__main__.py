@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """llmopenfinance — command line interface.
 
-Console chat with an LLM financial assistant (any llmrouter provider) over the user's Open Finance
+Console chat with an LLM financial assistant (any pyllmrouter provider) over the user's Open Finance
 data (Pluggy), cached in a local DuckDB database.
 
 Commands: ``chat`` (default), ``server``, ``ask``, ``sync``, ``status``, ``connect``, ``items add|list|remove``.
@@ -29,7 +29,7 @@ from types import ModuleType
 from typing import Annotated, Any
 
 import typer
-from llmrouter import UnknownProviderError, normalize_provider, provider_names
+from pyllmrouter import UnknownProviderError, normalize_provider, provider_names
 
 from llmopenfinance import __version__, ui
 from llmopenfinance.chat import model_label, provider_name
@@ -105,16 +105,16 @@ _PROVIDER_HELP = t("cli.option.provider", providers=_PROVIDERS)
 
 
 def _validate_provider(value: str) -> str:
-    """Check ``--provider`` against llmrouter's providers and aliases, before anything else runs.
+    """Check ``--provider`` against pyllmrouter's providers and aliases, before anything else runs.
 
     Args:
-        value: What the user typed (``auto`` or empty = let llmrouter choose).
+        value: What the user typed (``auto`` or empty = let pyllmrouter choose).
 
     Returns:
-        str: The value, unchanged (llmrouter resolves aliases itself).
+        str: The value, unchanged (pyllmrouter resolves aliases itself).
 
     Raises:
-        typer.BadParameter: When llmrouter does not know the provider.
+        typer.BadParameter: When pyllmrouter does not know the provider.
     """
     if value.strip().lower() not in {"", DEFAULT_PROVIDER}:
         try:
@@ -200,14 +200,14 @@ def _pluggy_client() -> Any:
 
 
 def _llm(provider: str | None, model: str) -> Any:
-    """Create the llmrouter chat for the configured provider.
+    """Create the pyllmrouter chat for the configured provider.
 
     Args:
-        provider: A llmrouter provider name or alias; ``None``, empty or ``auto`` lets llmrouter choose.
+        provider: A pyllmrouter provider name or alias; ``None``, empty or ``auto`` lets pyllmrouter choose.
         model: Model id (empty = the provider's default).
 
     Returns:
-        Any: A llmrouter ``BaseChat``.
+        Any: A pyllmrouter ``BaseChat``.
     """
     from llmopenfinance.chat import create_llm
 

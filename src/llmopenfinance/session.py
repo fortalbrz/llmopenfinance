@@ -52,7 +52,7 @@ class Factories:
     """Injected constructors for the external resources.
 
     Attributes:
-        llm: ``(provider, model)`` -> llmrouter ``BaseChat``.
+        llm: ``(provider, model)`` -> pyllmrouter ``BaseChat``.
         open_store: ``(*, read_only=False)`` -> ``FinanceStore``.
         pluggy_client: ``()`` -> ``PluggyClient``.
     """
@@ -159,7 +159,7 @@ def build_assistant(
     Args:
         factories: Resource factories (only ``llm`` is used).
         session: Chat session whose store backs the tools and the snapshot.
-        provider: A llmrouter provider name, or ``None``/``auto`` to let llmrouter choose.
+        provider: A pyllmrouter provider name, or ``None``/``auto`` to let pyllmrouter choose.
         model: Model id (empty = provider default).
         options: The ``run_sql`` choice.
         notify: Optional callback receiving each notice as soon as it is created (so the "verifying" line can be
@@ -237,7 +237,7 @@ def parse_command(text: str) -> str | None:
 
 
 def _history_notices(assistant: Any) -> tuple[Notice, ...]:
-    # llmrouter keeps the system prompt (instructions + financial snapshot) as the first history entry: not for display.
+    # pyllmrouter keeps the system prompt (instructions + snapshot) as the first history entry: not for display.
     history = [msg for msg in assistant.chat.get_history() if msg["role"] != "system"]
     if not history:
         return (Notice("info", t("chat.history_empty")),)

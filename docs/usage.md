@@ -6,7 +6,7 @@ These go **before** the command, for example `llmopenfinance --provider ollama c
 
 | Option | Env var | Default | Meaning |
 |---|---|---|---|
-| `--provider`, `-p` | `LLMOPENFINANCE_PROVIDER` | `auto` | A [llmrouter provider](#llm-providers) (`anthropic`, `claude-agent-login`, `gemini`, `codex`, `ollama`, ...) or `auto` |
+| `--provider`, `-p` | `LLMOPENFINANCE_PROVIDER` | `auto` | A [pyllmrouter provider](#llm-providers) (`anthropic`, `claude-agent-login`, `gemini`, `codex`, `ollama`, ...) or `auto` |
 | `--model`, `-m` | — | the provider's default | Model id for the chosen provider |
 | `--db` | `LLMOPENFINANCE_DB` | `~/.llmopenfinance/finance.duckdb` | Local DuckDB file |
 | `--verbose`, `-v` | — | off | INFO logs |
@@ -19,8 +19,8 @@ These go **before** the command, for example `llmopenfinance --provider ollama c
 | `PLUGGY_USERNAME` | Pluggy application **clientId** |
 | `PLUGGY_PASSWORD` | Pluggy application **clientSecret** |
 | `PLUGGY_ITEM_IDS` | Optional comma-separated item ids, registered automatically |
-| `LLMROUTER_PROVIDER` | Provider used when neither `--provider` nor `LLMOPENFINANCE_PROVIDER` names one (otherwise llmrouter auto-detects). Read by llmrouter itself |
-| Provider variables | `ANTHROPIC_API_KEY` (or `CLAUDE_TOKEN`), `CLAUDE_CODE_OAUTH_TOKEN`, `GEMINI_API_KEY`, `OLLAMA_SERVER` / `OLLAMA_HOST`, `LLAMACPP_SERVER`, the per-provider model variables (`OLLAMA_MODEL`, `CLAUDE_MODEL`, ...). Read by llmrouter; see [LLM providers](#llm-providers) |
+| `LLMROUTER_PROVIDER` | Provider used when neither `--provider` nor `LLMOPENFINANCE_PROVIDER` names one (otherwise pyllmrouter auto-detects). Read by pyllmrouter itself |
+| Provider variables | `ANTHROPIC_API_KEY` (or `CLAUDE_TOKEN`), `CLAUDE_CODE_OAUTH_TOKEN`, `GEMINI_API_KEY`, `OLLAMA_SERVER` / `OLLAMA_HOST`, `LLAMACPP_SERVER`, the per-provider model variables (`OLLAMA_MODEL`, `CLAUDE_MODEL`, ...). Read by pyllmrouter; see [LLM providers](#llm-providers) |
 | `LLMOPENFINANCE_LANG` | Language of the whole application: `pt-BR` (default) or `en`. See [Language](#language) |
 | `NO_COLOR` | Any non-empty value turns off colours, panels and tables, even on a terminal. See [Look and feel](#look-and-feel) |
 
@@ -219,8 +219,8 @@ llmopenfinance items remove <id>
 
 ## LLM providers
 
-The assistant talks to the LLM only through [llmrouter](https://github.com/fortalbrz/llmrouter). `--provider` takes any
-llmrouter provider name or alias (case-insensitive; `_` and spaces count as `-`):
+The assistant talks to the LLM only through [pyllmrouter](https://github.com/fortalbrz/pyllmrouter). `--provider` takes any
+pyllmrouter provider name or alias (case-insensitive; `_` and spaces count as `-`):
 
 | Provider | Backend | Needs | Data leaves the machine |
 |---|---|---|---|
@@ -238,24 +238,24 @@ How the provider is chosen:
 1. `--provider`, or else `LLMOPENFINANCE_PROVIDER`. The option wins. An unknown name is rejected before anything else
    runs, with exit status 2 and the list of valid names. A known provider that cannot be used (no key, SDK missing,
    server down) is reported when the chat starts and the program exits with status 1.
-2. With no provider, or `auto`, llmrouter looks at `LLMROUTER_PROVIDER` and otherwise probes the providers in the order
+2. With no provider, or `auto`, pyllmrouter looks at `LLMROUTER_PROVIDER` and otherwise probes the providers in the order
    of the table, using the first one that works. The banner shows which one it picked.
 
 After the provider is created, the chat sends one small request to check it answers (the "Checking connection to ..."
-line). `uv run llmrouter providers` explains why a provider is not available, and `uv run llmrouter describe` prints the
+line). `uv run pyllmrouter providers` explains why a provider is not available, and `uv run pyllmrouter describe` prints the
 catalogue with every alias and variable.
 
 The model comes from `--model`, then the provider's own variable (`OLLAMA_MODEL`, `CLAUDE_MODEL`, ...), then the
 provider's default. When the backend picks its own model, the banner shows `default`.
 
-llmrouter cannot pass Ollama's `num_ctx` (context size) or `think` options. The system prompt (instructions, tool
+pyllmrouter cannot pass Ollama's `num_ctx` (context size) or `think` options. The system prompt (instructions, tool
 catalogue and snapshot) takes a few thousand tokens, so if a local model seems to forget the data or the tools, start the
 Ollama server with a larger context, for example `OLLAMA_CONTEXT_LENGTH=16384`.
 
 For a remote provider the chat prints a privacy notice (the snapshot and the tool rows go to that provider), and
 `run_sql` is on by default. Prefer a local provider for private data.
 
-Tools are called through a text protocol on top of llmrouter's plain chat, so every provider works the same way (see
+Tools are called through a text protocol on top of pyllmrouter's plain chat, so every provider works the same way (see
 [architecture](architecture.md#how-tools-are-called)). Large hosted models follow it reliably. Small local models
 sometimes answer from the snapshot instead of calling tools, or write malformed calls. The system prompt forbids the
 first, and a malformed call comes back to the model as an error so it can retry. If you still see invented numbers,

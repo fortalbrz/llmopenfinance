@@ -1,10 +1,10 @@
-"""Tests for the llmrouter integration and the text tool-calling protocol (no network, scripted backend)."""
+"""Tests for the pyllmrouter integration and the text tool-calling protocol (no network, scripted backend)."""
 
 from collections.abc import Callable
 from typing import Any
 
 import pytest
-from llmrouter import LLMError, Provider
+from pyllmrouter import LLMError, Provider
 
 from llmopenfinance.chat import (
     TextDelta,
@@ -31,7 +31,7 @@ def run(replies: list[Reply] | Reply, message: str = "q", names: list[str] | Non
 
 
 # ---------------------------------------------------------------------------
-# llmrouter helpers
+# pyllmrouter helpers
 # ---------------------------------------------------------------------------
 
 
@@ -42,13 +42,13 @@ def test_create_llm_explicit_provider(monkeypatch: pytest.MonkeyPatch):
     assert llm.model == "m1"
 
 
-def test_create_llm_accepts_llmrouter_aliases():
+def test_create_llm_accepts_pyllmrouter_aliases():
     assert create_llm("llama.cpp").provider is Provider.LLAMACPP
 
 
 @pytest.mark.parametrize("provider", [None, "", "auto"])
-def test_create_llm_auto_defers_to_llmrouter(monkeypatch: pytest.MonkeyPatch, provider: str | None):
-    """No provider chosen: llmrouter reads ``LLMROUTER_PROVIDER`` (and would otherwise auto-detect)."""
+def test_create_llm_auto_defers_to_pyllmrouter(monkeypatch: pytest.MonkeyPatch, provider: str | None):
+    """No provider chosen: pyllmrouter reads ``LLMROUTER_PROVIDER`` (and would otherwise auto-detect)."""
     monkeypatch.setenv("LLMROUTER_PROVIDER", "ollama")
     llm = create_llm(provider)
     assert llm.provider is Provider.OLLAMA

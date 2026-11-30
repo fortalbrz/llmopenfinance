@@ -7,8 +7,8 @@ see ``docs/usage.md`` for the full list.
 from datetime import timedelta, timezone
 from pathlib import Path
 
-# --- LLM providers (everything else lives in llmrouter) -----------------------
-DEFAULT_PROVIDER = "auto"  # llmrouter picks the first usable provider (or LLMROUTER_PROVIDER)
+# --- LLM providers (everything else lives in pyllmrouter) -----------------------
+DEFAULT_PROVIDER = "auto"  # pyllmrouter picks the first usable provider (or LLMROUTER_PROVIDER)
 LLM_TEMPERATURE = 0.2  # low: the answers quote numbers from tools; backends without the knob ignore it
 LOCAL_PROVIDERS = frozenset({"ollama", "llamacpp"})  # run on this machine: no financial data leaves it
 

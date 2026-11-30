@@ -156,7 +156,7 @@ call. Then call more tools or answer. When you have what you need, answer in pla
     "cli.app.help": "Financial assistant in the terminal — chat with your Open Finance (Pluggy) data.",
     "cli.items.help": "Manages the synced Pluggy connections (items).",
     "cli.option.verbose": "Verbose output (INFO logs)",
-    "cli.option.provider": "LLM provider (llmrouter): {providers}. Default: auto-detect",
+    "cli.option.provider": "LLM provider (pyllmrouter): {providers}. Default: auto-detect",
     "cli.option.model": "Model (empty = provider default)",
     "cli.option.db": "Local DuckDB file",
     "cli.option.version": "Show the version",
@@ -210,7 +210,7 @@ call. Then call more tools or answer. When you have what you need, answer in pla
         "Notice: with {provider}, the financial summary and the query results are sent to that provider's service. "
         "Use --provider ollama (or llamacpp) to keep everything local."
     ),
-    "cli.llm.hint": "Run 'llmrouter providers' to see what each provider needs, or pick another with --provider.",
+    "cli.llm.hint": "Run 'pyllmrouter providers' to see what each provider needs, or pick another with --provider.",
     "cli.status.database": "Local database: {path}",
     "cli.status.last_sync": "Last sync: {when}",
     "cli.status.never": "never",
@@ -308,7 +308,7 @@ call. Then call more tools or answer. When you have what you need, answer in pla
     "web.ui.conversation_reset_failed": "Sync failed; using the local data (conversation reset).",
     "cli.epilog": (
         "Environment variables:\n"
-        "{provider:<25}default LLM provider (llmrouter name or auto)\n"
+        "{provider:<25}default LLM provider (pyllmrouter name or auto)\n"
         "{db:<25}local DuckDB file\n"
         "{lang:<25}language: pt-BR | en\n"
         "{user:<25}Pluggy application clientId\n"

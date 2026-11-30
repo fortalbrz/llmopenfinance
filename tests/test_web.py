@@ -103,7 +103,7 @@ def events(response: Any) -> list[dict[str, Any]]:
 
 
 def history_length(ctx: WebContext) -> int:
-    """Messages exchanged so far (llmrouter keeps the system prompt in the history too; it is not counted)."""
+    """Messages exchanged so far (pyllmrouter keeps the system prompt in the history too; it is not counted)."""
     return len([m for m in ctx.assistant.chat.get_history() if m["role"] != "system"])
 
 
@@ -723,7 +723,7 @@ def test_unexpected_exception_releases_lock(
 def fail_tool_run(monkeypatch: pytest.MonkeyPatch, context: WebContext, *, on_call: int) -> None:
     """Make the ``on_call``-th execution of tools raise an unexpected error (a bug in our own code).
 
-    A failing *backend* never gets this far: llmrouter turns any provider failure into an ``LLMError``.
+    A failing *backend* never gets this far: pyllmrouter turns any provider failure into an ``LLMError``.
     """
     registry = context.assistant.registry
     original = registry.run_all

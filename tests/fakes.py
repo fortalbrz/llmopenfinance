@@ -1,6 +1,6 @@
-"""Test doubles for the LLM: a real llmrouter ``BaseChat`` whose backend replays scripted replies.
+"""Test doubles for the LLM: a real pyllmrouter ``BaseChat`` whose backend replays scripted replies.
 
-Subclassing the real ``BaseChat`` means the tests exercise llmrouter's own history, rollback and locking, and only the
+Subclassing the real ``BaseChat`` means the tests exercise pyllmrouter's own history, rollback and locking, and only the
 network call is replaced.
 """
 
@@ -10,7 +10,7 @@ import json
 from collections.abc import Iterator, Sequence
 from typing import ClassVar
 
-from llmrouter import BaseChat, Message, Provider, ProviderStatus
+from pyllmrouter import BaseChat, Message, Provider, ProviderStatus
 
 from llmopenfinance.tools import ToolCall
 
@@ -34,7 +34,7 @@ def tool_call(name: str, arguments: str = "{}") -> str:
 
 
 class ScriptedChat(BaseChat):
-    """A llmrouter chat on the local provider id (``ollama``) that answers from a script.
+    """A pyllmrouter chat on the local provider id (``ollama``) that answers from a script.
 
     Attributes:
         replies: Scripted backend calls, consumed in order.

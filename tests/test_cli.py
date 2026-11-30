@@ -11,7 +11,7 @@ from collections.abc import Callable
 from typing import Any, ClassVar
 
 import pytest
-from llmrouter import ProviderUnavailableError, provider_names
+from pyllmrouter import ProviderUnavailableError, provider_names
 from rich.console import Console
 from typer.testing import CliRunner
 
@@ -209,7 +209,7 @@ def test_ask_llm_unreachable(env):
     assert result.exit_code == 1
     assert "ollama serve" in result.output
     use_llm(env, fake_llm([], provider="anthropic", reachable=False))
-    assert "llmrouter providers" in run(env, "ask", "x").output
+    assert "pyllmrouter providers" in run(env, "ask", "x").output
 
 
 def test_ask_llm_misconfigured(env):
@@ -344,11 +344,11 @@ def test_real_factories(monkeypatch):
     monkeypatch.setenv("PLUGGY_PASSWORD", "secret")
     monkeypatch.setenv("ANTHROPIC_API_KEY", "k")
     assert cli._pluggy_client().__class__.__name__ == "PluggyClient"
-    assert provider_name(cli._llm("claude", "")) == "anthropic"  # llmrouter alias
+    assert provider_name(cli._llm("claude", "")) == "anthropic"  # pyllmrouter alias
     llm = cli._llm("ollama", "m")
     assert (provider_name(llm), llm.model) == ("ollama", "m")
     monkeypatch.setenv("LLMROUTER_PROVIDER", "llamacpp")
-    assert provider_name(cli._llm("auto", "")) == "llamacpp"  # not chosen: llmrouter's own variable decides
+    assert provider_name(cli._llm("auto", "")) == "llamacpp"  # not chosen: pyllmrouter's own variable decides
 
 
 def test_main_reconfigures_streams(monkeypatch):
@@ -504,7 +504,7 @@ def test_en_llm_unreachable_and_misconfigured(env, use_language: UseLanguage):
     assert "Run: ollama serve  and  ollama pull" in result.output
     use_llm(env, fake_llm([], provider="anthropic", reachable=False))
     assert (
-        "Run 'llmrouter providers' to see what each provider needs, or pick another with --provider."
+        "Run 'pyllmrouter providers' to see what each provider needs, or pick another with --provider."
         in run(env, "ask", "x").output
     )
 
@@ -680,7 +680,7 @@ def test_help_text_first_line_names_the_current_language_forms(use_language: Use
 
 def test_help_option_texts_come_from_the_catalog():
     assert "Assistente financeiro no terminal" in runner.invoke(cli.app, ["--help"]).output
-    assert "Provedor de LLM (llmrouter): auto |" in runner.invoke(cli.app, ["--help"]).output
+    assert "Provedor de LLM (pyllmrouter): auto |" in runner.invoke(cli.app, ["--help"]).output
     sync_help = runner.invoke(cli.app, ["sync", "--help"]).output
     assert "Sincroniza contas, transações, faturas" in sync_help
     assert "Baixar tudo mesmo sem alterações" in sync_help
@@ -764,7 +764,7 @@ PT_GOLDEN: list[tuple[str, dict[str, object], str]] = [
     (
         "cli.option.provider",
         {"providers": "auto | x"},
-        "Provedor de LLM (llmrouter): auto | x. Padrão: detecção automática",
+        "Provedor de LLM (pyllmrouter): auto | x. Padrão: detecção automática",
     ),
     ("cli.option.model", {}, "Modelo (vazio = padrão do provedor)"),
     ("cli.option.db", {}, "Arquivo DuckDB local"),
@@ -816,7 +816,7 @@ PT_GOLDEN: list[tuple[str, dict[str, object], str]] = [
     (
         "cli.llm.hint",
         {},
-        "Rode 'llmrouter providers' para ver o que cada provedor exige, ou escolha outro com --provider.",
+        "Rode 'pyllmrouter providers' para ver o que cada provedor exige, ou escolha outro com --provider.",
     ),
     (
         "cli.llm.privacy",
@@ -1520,7 +1520,7 @@ def test_server_closes_session(server_env, served, monkeypatch, path):
 
 
 # ---------------------------------------------------------------------------
-# --provider / --model: the llmrouter provider selection
+# --provider / --model: the pyllmrouter provider selection
 # ---------------------------------------------------------------------------
 
 
@@ -1544,11 +1544,11 @@ def test_provider_defaults_to_auto_detection(env):
 
 
 @pytest.mark.parametrize("provider", ["ollama", "claude-agent-login", "llamacpp", "claude", "Gemini", "llama.cpp"])
-def test_provider_option_accepts_llmrouter_names_and_aliases(env, provider: str):
+def test_provider_option_accepts_pyllmrouter_names_and_aliases(env, provider: str):
     seed(env)
     calls = record_llm_args(env)
     assert run(env, "--provider", provider, "--model", "m1", "ask", "x").exit_code == 0
-    assert calls == [(provider, "m1")]  # passed through untouched: llmrouter resolves the alias
+    assert calls == [(provider, "m1")]  # passed through untouched: pyllmrouter resolves the alias
 
 
 def test_provider_short_option(env):
@@ -1603,19 +1603,19 @@ def test_auto_provider_is_always_accepted(env, auto: str):
     assert calls == [(auto, "")]
 
 
-def test_provider_list_matches_llmrouter():
+def test_provider_list_matches_pyllmrouter():
     assert cli._PROVIDERS.split(" | ") == ["auto", *provider_names()]
     assert set(provider_names()) >= {"anthropic", "claude-agent-login", "gemini", "codex", "ollama", "llamacpp"}
 
 
-def test_provider_help_lists_the_llmrouter_providers():
+def test_provider_help_lists_the_pyllmrouter_providers():
     output = runner.invoke(cli.app, ["--help"]).output
     assert "--provider" in output
     for name in ("auto", "ollama", "llamacpp", "gemini", "codex"):
         assert name in output
 
 
-def test_banner_shows_the_llmrouter_provider_and_model(env):
+def test_banner_shows_the_pyllmrouter_provider_and_model(env):
     seed(env)
     use_llm(env, fake_llm([], provider="anthropic"))
     output = run(env, "--provider", "claude", "chat", "--no-sync", input="sair\n").output

@@ -1,4 +1,4 @@
-"""The financial assistant: system prompt + provider-agnostic tool loop over a llmrouter chat.
+"""The financial assistant: system prompt + provider-agnostic tool loop over a pyllmrouter chat.
 
 For each user question: stream a model turn; if the model requests tools (text protocol, see
 :mod:`llmopenfinance.chat`), execute them against the read-only DuckDB connection, send the results back as the
@@ -49,7 +49,7 @@ def build_system_prompt(snapshot: str, today: date | None = None, tools: Sequenc
     Args:
         snapshot: Output of :func:`llmopenfinance.analytics.build_snapshot`.
         today: Reference date.
-        tools: Tools the model may call. They are described in the prompt because llmrouter has no native tool calling.
+        tools: Tools the model may call, described in the prompt because pyllmrouter has no native tool calling.
 
     Returns:
         str: Full system prompt.
@@ -88,10 +88,10 @@ AssistantEvent = TextDelta | ToolStatus | AssistantError
 
 
 class FinanceAssistant:
-    """Tool-using financial assistant over one llmrouter chat.
+    """Tool-using financial assistant over one pyllmrouter chat.
 
     Args:
-        chat: LLM backend (a llmrouter ``BaseChat``).
+        chat: LLM backend (a pyllmrouter ``BaseChat``).
         registry: Tool registry bound to the read-only store.
         snapshot: Callable returning the current financial snapshot text.
         max_rounds: Maximum tool rounds per question.
@@ -113,7 +113,7 @@ class FinanceAssistant:
 
     def refresh(self) -> None:
         """Rebuild the system prompt from fresh data and start a new conversation."""
-        self.chat.reset_conversation()  # llmrouter keeps the system message in the history, so reset first
+        self.chat.reset_conversation()  # pyllmrouter keeps the system message in the history, so reset first
         self.chat.set_system_message(build_system_prompt(self._snapshot(), tools=self.registry.specs))
         self.registry.reset_cache()
 

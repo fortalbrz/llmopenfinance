@@ -6,7 +6,7 @@ from typing import Any
 
 import duckdb
 import pytest
-from llmrouter import ProviderUnavailableError
+from pyllmrouter import ProviderUnavailableError
 
 from llmopenfinance.chat import create_llm
 from llmopenfinance.constants import ENV_PLUGGY_CLIENT_ID, ENV_PLUGGY_CLIENT_SECRET
@@ -151,7 +151,7 @@ def test_build_assistant_unreachable_llm_notices(session: ChatSession, db_path: 
     assert verifying.text == t("cli.llm.verifying", provider=provider, model="fake-model")
     assert unreachable.text == t("cli.llm.unreachable", provider=provider, model="fake-model")
     assert [notice.level for notice in build.notices] == ["info", "error"] + ["info"] * len(hints)
-    assert hints[-1] == Notice("info", t("cli.llm.hint"))  # every provider points at ``llmrouter providers``
+    assert hints[-1] == Notice("info", t("cli.llm.hint"))  # every provider points at ``pyllmrouter providers``
     # Only Ollama has a provider-specific hint, shown before the generic one.
     specific = [t("cli.llm.ollama_hint", model="fake-model")] if provider == "ollama" else []
     assert [h.text for h in hints[:-1]] == specific
@@ -215,7 +215,7 @@ def test_build_assistant_passes_provider_and_model_to_the_factory(session: ChatS
     assert "### get_accounts" in system  # and so does the tool catalogue
 
 
-def test_build_assistant_without_provider_lets_llmrouter_choose(session: ChatSession, db_path: Path):
+def test_build_assistant_without_provider_lets_pyllmrouter_choose(session: ChatSession, db_path: Path):
     calls: list[tuple[Any, ...]] = []
 
     def llm_factory(*args: Any) -> Any:

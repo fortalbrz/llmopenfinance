@@ -1,6 +1,6 @@
-"""LLM access through `llmrouter <https://github.com/fortalbrz/llmrouter>`_, plus tool calling over plain text.
+"""LLM access through `pyllmrouter <https://github.com/fortalbrz/pyllmrouter>`_, plus tool calling over plain text.
 
-``llmrouter`` is the only LLM service of this project: it owns every provider (Claude Agent SDK, Anthropic API,
+``pyllmrouter`` is the only LLM service of this project: it owns every provider (Claude Agent SDK, Anthropic API,
 Gemini, Antigravity, Codex, Ollama, llama.cpp), provider auto-detection, retries, timeouts and history rollback.
 It is a *plain-text* chat API, so the assistant's tool loop cannot use a provider's native tool calling. Instead
 this module implements one text protocol that works the same on every provider:
@@ -24,7 +24,7 @@ from contextlib import closing
 from dataclasses import dataclass
 from typing import Any
 
-from llmrouter import BaseChat, LLMError, create_chat
+from pyllmrouter import BaseChat, LLMError, create_chat
 
 from llmopenfinance.constants import LLM_TEMPERATURE, LOCAL_PROVIDERS
 from llmopenfinance.i18n import t
@@ -88,21 +88,21 @@ Event = TextDelta | ToolCallsReady
 
 
 # ---------------------------------------------------------------------------
-# llmrouter
+# pyllmrouter
 # ---------------------------------------------------------------------------
 
 
 def create_llm(provider: str | None = None, model: str = "") -> BaseChat:
-    """Create the llmrouter chat for ``provider``.
+    """Create the pyllmrouter chat for ``provider``.
 
     Args:
-        provider: A llmrouter provider name or alias. ``None``, blank or ``"auto"`` means "not chosen": llmrouter then
-            reads ``LLMROUTER_PROVIDER`` and finally auto-detects the first usable provider.
+        provider: A pyllmrouter provider name or alias. ``None``, blank or ``"auto"`` means "not chosen":
+            pyllmrouter then reads ``LLMROUTER_PROVIDER`` and finally auto-detects the first usable provider.
         model: Model id (empty = the provider's default, or its model environment variable).
 
     Returns:
         BaseChat: A ready chat session. An unknown or unusable provider (missing credential or SDK, server down) raises
-        a llmrouter ``LLMError``.
+        a pyllmrouter ``LLMError``.
     """
     return create_chat(provider or None, model or None)
 
@@ -111,7 +111,7 @@ def provider_name(llm: Any) -> str:
     """Return the canonical provider id of a chat (``"ollama"``, ``"claude-agent-login"`` ...).
 
     Args:
-        llm: A llmrouter chat (or a test double with a ``provider`` attribute).
+        llm: A pyllmrouter chat (or a test double with a ``provider`` attribute).
 
     Returns:
         str: The provider id.
@@ -123,7 +123,7 @@ def model_label(llm: Any) -> str:
     """Return the model to show to the user.
 
     Args:
-        llm: A llmrouter chat.
+        llm: A pyllmrouter chat.
 
     Returns:
         str: The model id, or ``"default"`` when the backend picks its own model.
@@ -135,7 +135,7 @@ def is_local(llm: Any) -> bool:
     """Tell whether the chat runs on this machine, so no financial data leaves it.
 
     Args:
-        llm: A llmrouter chat.
+        llm: A pyllmrouter chat.
 
     Returns:
         bool: ``True`` for Ollama and llama.cpp.
@@ -313,13 +313,13 @@ def stream_turn(chat: BaseChat, message: str, tool_names: Sequence[str] = ()) ->
     """Send one user message and stream the reply, separating text from tool calls.
 
     Args:
-        chat: The llmrouter chat. It records the exchange in its history (and rolls it back on failure).
+        chat: The pyllmrouter chat. It records the exchange in its history (and rolls it back on failure).
         message: The user message, or the rendered tool results.
         tool_names: Tools the model may call; empty means a plain answer (no tool-call parsing).
 
     Yields:
         Event: Text deltas, then :class:`ToolCallsReady` when the reply requested tools. A provider failure or an empty
-        answer raises a llmrouter ``LLMError`` (the exchange is then not added to the history).
+        answer raises a pyllmrouter ``LLMError`` (the exchange is then not added to the history).
     """
     gate = _TextGate(active=bool(tool_names))
     with closing(chat.chat_stream(message, LLM_TEMPERATURE)) as stream:

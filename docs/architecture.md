@@ -19,7 +19,7 @@ src/llmopenfinance/
 ├── sync.py        Resilient per-item sync with an immutable SyncReport
 ├── analytics.py   Deterministic SQL analytics, recurring-charge detection, guarded SELECT, snapshot
 ├── tools.py       Tool registry: validation, memoization, output caps, text rendering for the prompt
-├── chat.py        The llmrouter integration: create_llm and the text tool-call protocol over its plain chat
+├── chat.py        The pyllmrouter integration: create_llm and the text tool-call protocol over its plain chat
 └── agent.py       System prompt (pt-BR or en, by language) and the tool loop (FinanceAssistant)
 ```
 
@@ -34,7 +34,7 @@ src/llmopenfinance/
    - DuckDB is reopened **read-only** with external access disabled and its configuration locked.
    - `build_snapshot` turns the aggregates into roughly 1–2k tokens of text (pt-BR or en), appended to the system prompt.
    - `FinanceAssistant.ask` runs a loop:
-     1. send the question (or the tool results) to the llmrouter chat and stream the reply;
+     1. send the question (or the tool results) to the pyllmrouter chat and stream the reply;
      2. if the reply asks for tools, `ToolRegistry.run` executes them and the results become the next message;
      3. repeat. After `MAX_TOOL_ROUNDS` (6) rounds the model is told to answer without tools.
    - When the answer is complete, the tool rounds are dropped from the history (see
@@ -42,22 +42,22 @@ src/llmopenfinance/
 
 ## The LLM layer
 
-[llmrouter](https://github.com/fortalbrz/llmrouter) is the only LLM service. It is a dependency installed from GitHub
-(`llmrouter[all]` in `pyproject.toml`), and this project has no HTTP, SSE or SDK code for any model. llmrouter provides:
+[pyllmrouter](https://github.com/fortalbrz/pyllmrouter) is the only LLM service. It is a dependency installed from GitHub
+(`pyllmrouter[all]` in `pyproject.toml`), and this project has no HTTP, SSE or SDK code for any model. pyllmrouter provides:
 
 - the provider list, aliases and auto-detection (`create_chat(provider, model)`; `None`, blank or `auto` means "not
   chosen", which makes it read `LLMROUTER_PROVIDER` and then probe the providers in priority order);
 - the chat object (`BaseChat`): history with the system message first, thread-safe turns, retries before the first
   chunk, timeouts, and rollback of a failed or abandoned turn;
-- one error type: every failure derives from `llmrouter.LLMError`.
+- one error type: every failure derives from `pyllmrouter.LLMError`.
 
 `chat.create_llm` is a thin wrapper, `__main__._llm` is the factory the CLI injects, and `--provider` is validated
-against `llmrouter.normalize_provider` before any command runs. Everything provider specific (credentials, models,
-servers) stays in llmrouter and its environment variables.
+against `pyllmrouter.normalize_provider` before any command runs. Everything provider specific (credentials, models,
+servers) stays in pyllmrouter and its environment variables.
 
 ## How tools are called
 
-llmrouter is plain text in, plain text out: it has no native tool calling, so `chat.py` adds a small text protocol
+pyllmrouter is plain text in, plain text out: it has no native tool calling, so `chat.py` adds a small text protocol
 that behaves the same on every provider:
 
 1. `build_system_prompt` appends the tool catalogue (`ToolSpec.describe`: name, description, JSON Schema) and the
@@ -78,13 +78,13 @@ Design notes:
   Found in a live test; pick a tag no model-native format uses.
 - `<` inside a tool result is escaped as `\u003c` (the same character in JSON), so third-party text such as a merchant
   name can never close a `<fn_result>` or open a `<fn_call>`.
-- llmrouter records every exchange in the history, tool rounds included. When a question is answered, `FinanceAssistant`
+- pyllmrouter records every exchange in the history, tool rounds included. When a question is answered, `FinanceAssistant`
   keeps only the question and the final answer, which keeps context small (several providers re-send the whole
   transcript each turn). On any failure or interruption it truncates the history back to where the question started.
-- llmrouter keeps the system message as the first history entry, so `/history` skips it (it holds the snapshot).
-- The temperature is `LLM_TEMPERATURE` (0.2); backends without that knob ignore it, and llmrouter never sends it to
+- pyllmrouter keeps the system message as the first history entry, so `/history` skips it (it holds the snapshot).
+- The temperature is `LLM_TEMPERATURE` (0.2); backends without that knob ignore it, and pyllmrouter never sends it to
   Anthropic.
-- llmrouter does not report why a reply ended, so there are no `max_tokens` / `refusal` notices any more. An empty reply
+- pyllmrouter does not report why a reply ended, so there are no `max_tokens` / `refusal` notices any more. An empty reply
   is an `LLMError`, and so is shown as an error, never as an answer.
 
 ## Terminal front end and language
@@ -143,8 +143,8 @@ no chat or sync logic of its own.
 | Card bill payments and own-account transfers are kinds of `transfer` | Otherwise the bank-side bill payment and the card purchases would both count as spending. |
 | Local categorization | Pluggy's categorization is paid after the trial. Local categories keep monthly aggregates consistent over time. |
 | Snapshot + tools + optional `run_sql` | The snapshot answers broad questions in zero tool rounds. Curated tools give exact, testable numbers. `run_sql` covers the long tail (on by default only for remote providers). |
-| llmrouter only, no provider code in this project | One chat API over eight backends, with detection, retries, timeouts and rollback maintained in one place. The price is that it is plain text: no native tool calling, no `think` / `num_ctx` / token-limit knobs, no stop reasons. |
-| Text tool protocol (`<fn_call>` / `<fn_result>`) | The only way to get tools on every llmrouter provider alike. See [How tools are called](#how-tools-are-called). |
+| pyllmrouter only, no provider code in this project | One chat API over eight backends, with detection, retries, timeouts and rollback maintained in one place. The price is that it is plain text: no native tool calling, no `think` / `num_ctx` / token-limit knobs, no stop reasons. |
+| Text tool protocol (`<fn_call>` / `<fn_result>`) | The only way to get tools on every pyllmrouter provider alike. See [How tools are called](#how-tools-are-called). |
 | Tool rounds are compacted out of the history | Intermediate calls and rows are only needed to write the answer, and context is scarce on small local models. |
 | `/sync` resets the conversation | The snapshot is part of the system prompt, so the conversation must restart when the data changes. |
 
@@ -181,8 +181,8 @@ The project follows the non-stop batch policy from AGENTS.md:
 | `test_pluggy.py` | `httpx.MockTransport`: auth caching and refresh, 401 re-auth, 429 `RateLimit-Reset`, cursor pagination |
 | `test_store.py`, `test_categorize.py` | Mappers, date and sign rules, sandbox enforcement |
 | `test_analytics.py`, `test_tools.py` | Exact aggregates, subscription detection, SQL guard and timeout, argument validation |
-| `test_chat.py` | The llmrouter wrapper and the text protocol: parsing sloppy blocks, withholding calls while streaming, escaping, language |
-| `tests/fakes.py` | `ScriptedChat`: a real llmrouter `BaseChat` whose backend replays scripted replies, so tests use llmrouter's own history and rollback |
+| `test_chat.py` | The pyllmrouter wrapper and the text protocol: parsing sloppy blocks, withholding calls while streaming, escaping, language |
+| `tests/fakes.py` | `ScriptedChat`: a real pyllmrouter `BaseChat` whose backend replays scripted replies, so tests use pyllmrouter's own history and rollback |
 | `test_agent.py`, `test_sync.py`, `test_connect.py`, `test_cli.py` | Tool loop and rollback, resilient sync, loopback server, CLI end to end (plain output off a terminal; tables, banner and styled prompt on a forced terminal) |
 | `test_i18n.py`, `test_catalog.py` | Language resolution, `t()` fallbacks, date and money formats; catalog parity, placeholders and source-scan guards |
 | `test_web.py` | The Flask app with a test client: Host, token and content-type guards, state, commands, streamed chat and sync, lock release on disconnect, `web.serve` limits |

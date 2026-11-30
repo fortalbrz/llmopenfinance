@@ -29,6 +29,7 @@ help: ## Show this help
 	@echo   run        Run the llmopenfinance CLI; pass arguments with ARGS="..."
 	@echo   clean      Remove build artifacts and caches (keeps .venv)
 	@echo   distclean  clean + remove .venv
+	@echo   publish    publish at pypip (requires UV_PUBLISH_TOKEN)
 
 venv: ## Create .venv and install all dependency groups
 	$(UV) sync
@@ -63,3 +64,7 @@ clean: ## Remove build artifacts and caches
 
 distclean: clean ## clean + remove the virtualenv
 	$(UV) run --no-project --isolated python -c "import shutil; shutil.rmtree('.venv', ignore_errors=True)"
+
+publish: check build ## Publish to PyPI using the UV_PUBLISH_TOKEN environment variable
+	@test -n "$$UV_PUBLISH_TOKEN" || { echo "UV_PUBLISH_TOKEN is not set" >&2; exit 1; }
+	uv publish dist/*

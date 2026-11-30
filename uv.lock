@@ -846,7 +846,7 @@ source = { editable = "." }
 dependencies = [
     { name = "duckdb" },
     { name = "httpx" },
-    { name = "llmrouter", extra = ["all"] },
+    { name = "pyllmrouter", extra = ["all"] },
     { name = "rich" },
     { name = "typer" },
 ]
@@ -872,7 +872,7 @@ requires-dist = [
     { name = "duckdb", specifier = ">=2.0.1" },
     { name = "flask", marker = "extra == 'web'", specifier = ">=3.1.3" },
     { name = "httpx", specifier = ">=0.28.1" },
-    { name = "llmrouter", extras = ["all"], git = "https://github.com/fortalbrz/llmrouter.git" },
+    { name = "pyllmrouter", extras = ["all"], specifier = ">=0.4.2" },
     { name = "rich", specifier = ">=15.0.0" },
     { name = "typer", specifier = ">=0.29.2" },
     { name = "waitress", marker = "extra == 'web'", specifier = ">=3.0.2" },
@@ -887,23 +887,6 @@ dev = [
     { name = "pytest-cov", specifier = ">=7.1.0" },
     { name = "ruff", specifier = ">=0.17.6" },
     { name = "waitress", specifier = ">=3.0.2" },
-]
-
-[[package]]
-name = "llmrouter"
-version = "0.3.0"
-source = { git = "https://github.com/fortalbrz/llmrouter.git#7f97dd2e1ccf10682b5bad71eaaacf14552a6e95" }
-dependencies = [
-    { name = "httpx" },
-]
-
-[package.optional-dependencies]
-all = [
-    { name = "anthropic" },
-    { name = "claude-agent-sdk" },
-    { name = "google-genai" },
-    { name = "ollama" },
-    { name = "openai-codex" },
 ]
 
 [[package]]
@@ -1325,6 +1308,27 @@ wheels = [
 [package.optional-dependencies]
 crypto = [
     { name = "cryptography" },
+]
+
+[[package]]
+name = "pyllmrouter"
+version = "0.4.2"
+source = { registry = "https://pypi.org/simple" }
+dependencies = [
+    { name = "httpx" },
+]
+sdist = { url = "https://files.pythonhosted.org/packages/36/b2/3659f6b5b925169f07848e5090e1e1077e2e534805de864664151285a729/pyllmrouter-0.4.2.tar.gz", hash = "sha256:6c5fbc00218c1cb945f7544619eed92a6a8d6392965cd60f21cb8ba85107fcf7", size = 3477172, upload-time = "2026-11-30T08:16:03.219Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/bb/66/e3d87f6f497f3cfb0b955a5a7a920117442e0d15f6546cd01af809739cdb/pyllmrouter-0.4.2-py3-none-any.whl", hash = "sha256:523e418c17215e8bc944f883df017a8ee6b25d8b0a193e4ab3bdf0b56255741a", size = 70241, upload-time = "2026-11-30T08:16:01.072Z" },
+]
+
+[package.optional-dependencies]
+all = [
+    { name = "anthropic" },
+    { name = "claude-agent-sdk" },
+    { name = "google-genai" },
+    { name = "ollama" },
+    { name = "openai-codex" },
 ]
 
 [[package]]
