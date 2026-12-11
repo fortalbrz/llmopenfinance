@@ -104,7 +104,26 @@ Para consumir os dados via API (ou integrar em ferramentas externas), você prec
 
 ## Open Finance Estados Unidos
 
-  - TODO
+Bancos dos EUA e do Canadá conectam pela [Teller](https://teller.io/) (`open_finance = "teller"`). Você precisa do
+application id de uma aplicação Teller e, para bancos reais, do certificado mTLS e da chave dela; então
+`llmopenfinance connect` abre o Teller Connect no navegador e guarda localmente o token de acesso de cada banco.
+
+```toml
+# config.toml
+open_finance = "teller"
+language = "en"
+```
+
+```dotenv
+# .env
+TELLER_APPLICATION_ID=app_xxxxxxxx
+TELLER_ENVIRONMENT=development      # sandbox | development | production
+TELLER_CERT_PATH=~/.teller/certificate.pem
+TELLER_KEY_PATH=~/.teller/private_key.pem
+```
+
+A Teller oferece contas, saldos e transações (sem faturas de cartão, investimentos ou empréstimos). Os valores aparecem em
+USD. Guia completo, com o mapeamento dos dados da Teller: [docs/teller-setup.md](docs/teller-setup.md) (em inglês).
 
 ## Início rápido
 
@@ -112,28 +131,52 @@ Para consumir os dados via API (ou integrar em ferramentas externas), você prec
 # 1. Instalação (somente com uv)
 uv sync
 
-# 2. Credenciais (clientId/clientSecret da aplicação Pluggy, em dashboard.pluggy.ai)
-$env:PLUGGY_USERNAME = "<clientId>"
-$env:PLUGGY_PASSWORD = "<clientSecret>"
+# 2. Configuração: segredos no .env, o resto no config.toml (veja "Configuração" abaixo)
+Copy-Item .env.example .env ; Copy-Item config.example.toml config.toml
+#    Brasil: PLUGGY_USERNAME / PLUGGY_PASSWORD (clientId / clientSecret de dashboard.pluggy.ai) no .env
+#    EUA:    open_finance = "teller" no config.toml, TELLER_APPLICATION_ID (+ certificado) no .env
+uv run llmopenfinance config                    # mostra o que está ativo e se as credenciais estão completas
 
 # 3. Um provedor de LLM (veja "Provedores de LLM" abaixo): chave de API, login ou servidor local
 $env:ANTHROPIC_API_KEY = "<chave>"              # ex.: Claude pela API da Anthropic
 
-# 4. Conecte seus bancos (MeuPluggy, gratuito para uso pessoal) — veja docs/pluggy-setup.md
-uv run llmopenfinance items add <item-id>       # item ids copiados do painel da Pluggy
-#   ou: uv run llmopenfinance connect           # abre o widget Pluggy Connect no navegador
+# 4. Conecte seus bancos — veja docs/pluggy-setup.md (Brasil) ou docs/teller-setup.md (EUA)
+uv run llmopenfinance items add <item-id>       # só Pluggy: item ids copiados do painel da Pluggy
+#   ou: uv run llmopenfinance connect           # abre o Pluggy Connect / Teller Connect no navegador
 
 # 5. Chat (sincroniza primeiro)
 uv run llmopenfinance                           # detecta o primeiro provedor utilizável
 uv run llmopenfinance --provider anthropic      # um provedor específico
 uv run llmopenfinance --provider ollama --model qwen3.5:9b   # 100% local
+uv run llmopenfinance --open-finance teller     # troca pontual da fonte Open Finance
 ```
+
+## Configuração
+
+Os segredos ficam no `.env` e o restante no `config.toml`; ambos estão no `.gitignore` e têm modelos
+([`.env.example`](.env.example), [`config.example.toml`](config.example.toml)). Precedência: opção de linha de comando >
+variável de ambiente > `config.toml` > padrão interno. O `.env` nunca sobrescreve uma variável já exportada, e uma chave
+desconhecida no `config.toml` é um erro (status 2) que nomeia a chave.
+
+```toml
+open_finance = "pluggy"          # "pluggy" (Brasil) ou "teller" (América do Norte)
+language = "pt-BR"
+
+[llm]
+provider = "auto"                # qualquer provedor do pyllmrouter
+failover = true                  # passa ao próximo provedor se um falhar antes de responder
+switch_on_quota = false          # continua a conversa em outro provedor quando os créditos acabam
+```
+
+Referência completa, com a variável de cada chave: [docs/configuration.md](docs/configuration.md) (em inglês).
+`llmopenfinance config` mostra os valores ativos; `llmopenfinance models` lista os modelos de cada provedor de LLM.
 
 ## Provedores de LLM
 
 A camada de LLM é o [pyllmrouter](https://github.com/fortalbrz/pyllmrouter), o único serviço de LLM usado por este projeto
-(ele é instalado do GitHub junto com o projeto: `uv sync`). Escolha o provedor com `--provider <nome>`, com a variável
-`LLMOPENFINANCE_PROVIDER`, ou omita para o pyllmrouter detectar automaticamente.
+(instalado do PyPI junto com o projeto: `uv sync`). Escolha o provedor com `--provider <nome>`, com a variável
+`LLMOPENFINANCE_PROVIDER`, com `[llm] provider` no `config.toml`, ou omita para o pyllmrouter detectar automaticamente
+(com failover para o próximo provedor que funcione). Busca na web e geração de imagens **nunca** são ativadas.
 
 | `--provider` | Backend | Requer |
 |---|---|---|
@@ -167,26 +210,30 @@ A camada de LLM é o [pyllmrouter](https://github.com/fortalbrz/pyllmrouter), o 
 | `llmopenfinance` / `llmopenfinance chat` | Chat interativo. Sincroniza primeiro; para pular, use `--no-sync` |
 | `llmopenfinance server [--host H] [--port N]` | Serve o mesmo chat como uma página web local (requer `uv sync --extra web`) |
 | `llmopenfinance ask "pergunta"` | Faz uma única pergunta e encerra |
-| `llmopenfinance sync [--force]` | Baixa contas, transações, faturas de cartão, investimentos e empréstimos |
+| `llmopenfinance sync [--force]` | Baixa contas, transações e, com a Pluggy, faturas de cartão, investimentos e empréstimos |
 | `llmopenfinance status` | Mostra as conexões, as datas de validade do consentimento e a quantidade de registros locais |
-| `llmopenfinance connect [--sandbox]` | Conecta contas pelo widget Pluggy Connect em uma página local |
-| `llmopenfinance items add/list/remove` | Gerencia os item ids da Pluggy registrados |
+| `llmopenfinance connect [--sandbox]` | Conecta contas pelo Pluggy Connect ou Teller Connect em uma página local |
+| `llmopenfinance items add/list/remove` | Gerencia as conexões registradas (`add` só para a Pluggy) |
+| `llmopenfinance config [--path] [--init]` | Mostra a configuração ativa ou cria um `config.toml` padrão |
+| `llmopenfinance models [PROVEDOR] [--json]` | Lista os modelos de cada provedor de LLM |
+| `llmopenfinance describe` | Descrição JSON do app, legível por máquina (para ferramentas e agentes de IA) |
 
-Opções globais: `--provider <provedor do pyllmrouter>|auto`, `--model <id>`, `--db <arquivo>`, `-v`.
+Opções globais: `--provider <provedor do pyllmrouter>|auto`, `--model <id>`, `--open-finance pluggy|teller`, `--db <arquivo>`, `-v`.
 Veja [docs/usage.md](docs/usage.md) para a referência completa.
 
 ## Idioma
 
 O aplicativo fala português do Brasil (`pt-BR`, o padrão) ou inglês (`en`): a ajuda dos comandos, todas as mensagens,
 o prompt de sistema do assistente e as respostas dele. Escolha o idioma com a variável de ambiente
-`LLMOPENFINANCE_LANG`. Não existe opção de linha de comando para isso.
+`LLMOPENFINANCE_LANG` ou `language` no `config.toml` (usuários da Teller têm inglês por padrão). Não existe opção de linha de comando para isso.
 
 ```powershell
 $env:LLMOPENFINANCE_LANG = "en"    # ou "pt-BR"
 uv run llmopenfinance
 ```
 
-- Em inglês, os valores aparecem como `R$ 1,234.56` e as datas como `YYYY-MM-DD`. Em português continuam `R$ 1.234,56` e `DD/MM/AAAA`.
+- O idioma define separadores e datas: em inglês `1,234.56` e `YYYY-MM-DD`, em português `1.234,56` e `DD/MM/AAAA`.
+  A moeda segue a fonte Open Finance: `R$` na Pluggy (BRL), `$` na Teller (USD).
 - Um valor não suportado interrompe o programa com uma mensagem curta no stderr e código de saída 2.
 - Dados armazenados, como os nomes das categorias (`Alimentação`), nunca são traduzidos, e os comandos do chat
   nos dois idiomas (`/ajuda` e `/help`, `/resumo` e `/summary`, `sair` e `exit`) funcionam em qualquer um deles.
@@ -220,12 +267,14 @@ Segurança, em resumo (detalhes em [docs/usage.md](docs/usage.md#server)):
 ## Como funciona
 
 ```text
-API Pluggy ──sync──▶ DuckDB (local) ──somente leitura──▶ ferramentas ◀──chamadas de ferramentas── LLM (qualquer provedor do pyllmrouter)
+Pluggy / Teller ──sync──▶ DuckDB (local) ──somente leitura──▶ ferramentas ◀──chamadas de ferramentas── LLM (qualquer provedor do pyllmrouter)
                           │                                                                       ▲
                           └──── resumo financeiro (agregados) ────────────────────────────────────┘ prompt de sistema
 ```
 
-- A **sincronização** (`sync.py`) baixa o histórico completo de cada item. Ela é incremental por item e ignora itens sem alterações.
+- A **sincronização** (`sync.py`) baixa o histórico completo de cada item pelo provedor escolhido (`pluggy.py` ou `teller.py`;
+  ambos devolvem registros no formato da Pluggy, veja [docs/architecture.md](docs/architecture.md)). Ela é incremental por item
+  quando o provedor informa alterações (Pluggy) e ignora itens sem alterações.
   Um item ou produto que falhe é reportado, e o restante da sincronização continua.
 - O **enriquecimento local** (`categorize.py`):
   - Cada transação recebe uma categoria em pt-BR e um *tipo*: despesa, estorno, receita, transferência ou investimento.
@@ -240,12 +289,30 @@ Detalhes: [docs/architecture.md](docs/architecture.md).
 
 ## Privacidade
 
-Com um provedor local (`ollama` ou `llamacpp`), nada sai da sua máquina além da própria sincronização com a Pluggy.
+Com um provedor local (`ollama` ou `llamacpp`), nada sai da sua máquina além da própria sincronização com a Pluggy / Teller.
 Com qualquer outro provedor, o resumo e as linhas devolvidas pelas ferramentas são enviados ao serviço desse provedor, e o
 chat exibe um aviso dizendo isso. Cada resultado de ferramenta é limitado a 100 linhas, mas o `run_sql` (ativado por
 padrão nos provedores remotos) pode selecionar qualquer coluna, inclusive o registro bruto completo da Pluggy de uma
 transação. Use `--no-sql` para limitar o modelo às ferramentas curadas. O banco de dados local
-fica em `~/.llmopenfinance/finance.duckdb` (altere com `--db` ou `LLMOPENFINANCE_DB`).
+fica em `~/.llmopenfinance/finance.duckdb` (altere com `--db`, `LLMOPENFINANCE_DB` ou `db` no `config.toml`). Os tokens de
+acesso da Teller ficam em `teller_tokens.json`, ao lado dele, legíveis só por você. A busca na web fica sempre desligada,
+mesmo com `LLMROUTER_WEB_SEARCH` definido, para que seus dados nunca cheguem a um buscador.
+
+## Documentação e recursos avançados ("superpowers")
+
+| Documento | O que cobre |
+|---|---|
+| [docs/usage.md](docs/usage.md) | Todos os comandos, opções, comandos do chat e o chat web |
+| [docs/configuration.md](docs/configuration.md) | `.env` + `config.toml`, precedência, failover e troca por cota do pyllmrouter |
+| [docs/pluggy-setup.md](docs/pluggy-setup.md) | Brasil: Meu Pluggy, credenciais, conexão de bancos |
+| [docs/teller-setup.md](docs/teller-setup.md) | EUA: aplicação Teller, certificado mTLS, Teller Connect, mapeamento de dados |
+| [docs/architecture.md](docs/architecture.md) | Provedores, sync, store, ferramentas, protocolo de texto das ferramentas |
+| [docs/development.md](docs/development.md) | Testes, testes manuais ao vivo, ordem do CI |
+| [docs/superpowers/specs/2026-11-22-cli-ui-web-chat-i18n-design.md](docs/superpowers/specs/2026-11-22-cli-ui-web-chat-i18n-design.md) | Design: UI de terminal, chat web, pt-BR / inglês |
+| [docs/superpowers/plans/2026-11-22-cli-ui-web-chat-i18n.md](docs/superpowers/plans/2026-11-22-cli-ui-web-chat-i18n.md) | Plano de implementação desse trabalho |
+| [docs/superpowers/specs/2026-12-11-teller-config-env-design.md](docs/superpowers/specs/2026-12-11-teller-config-env-design.md) | Design: Teller, `.env` + `config.toml`, atualização do pyllmrouter |
+| [docs/superpowers/plans/2026-12-11-teller-config-env.md](docs/superpowers/plans/2026-12-11-teller-config-env.md) | Plano de implementação desse trabalho |
+| [llms.txt](llms.txt), [llms-full.txt](llms-full.txt), [AGENTS.md](AGENTS.md) | Para agentes de IA: índice, referência completa, regras de contribuição |
 
 ## Desenvolvimento
 
@@ -253,7 +320,7 @@ fica em `~/.llmopenfinance/finance.duckdb` (altere com `--db` ou `LLMOPENFINANCE
 uv run ruff format . ; uv run ruff check . ; uv run pyrefly check ; uv run pytest
 ```
 
-Os testes usam payloads sintéticos da Pluggy, `httpx.MockTransport` e um chat do pyllmrouter com backend roteirizado, então nunca acessam a rede.
+Os testes usam payloads sintéticos da Pluggy e da Teller, `httpx.MockTransport` e um chat do pyllmrouter com backend roteirizado, então nunca acessam a rede.
 O limite mínimo de cobertura é de 90%. Veja [AGENTS.md](AGENTS.md).
 
 

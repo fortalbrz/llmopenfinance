@@ -2,6 +2,14 @@
 
 from __future__ import annotations
 
+import os
+
+# Hermetic configuration, set before anything imports pyllmrouter or ``llmopenfinance.__main__``: never read the
+# developer's ./.env or ./config.toml.
+os.environ["LLMOPENFINANCE_LOAD_ENV"] = "0"
+os.environ["LLMROUTER_LOAD_ENV"] = "0"
+
+import tempfile
 from collections.abc import Callable, Iterator
 from datetime import date
 from pathlib import Path
@@ -12,6 +20,10 @@ import pytest
 from llmopenfinance.constants import ENV_LANG
 from llmopenfinance.i18n import reset_language
 from llmopenfinance.store import FinanceStore, transaction_row
+
+_EMPTY_CONFIG = Path(tempfile.gettempdir()) / "llmopenfinance-tests-empty-config.toml"
+_EMPTY_CONFIG.write_text("", encoding="utf-8")
+os.environ["LLMOPENFINANCE_CONFIG"] = str(_EMPTY_CONFIG)
 
 TODAY = date(2026, 11, 22)
 ITEM_ID = "item-1"
@@ -310,6 +322,25 @@ def ro_store(db_path: Path) -> Iterator[FinanceStore]:
 @pytest.fixture
 def con(ro_store: FinanceStore) -> Any:
     return ro_store.con
+
+
+@pytest.fixture(autouse=True)
+def _reset_provider_state(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
+    """Start every test as a Pluggy/BRL user with no Teller variables, and restore that afterwards."""
+    from llmopenfinance.analytics import set_home_currency
+    from llmopenfinance.settings import set_current
+
+    for name in ("TELLER_APPLICATION_ID", "TELLER_CERT_PATH", "TELLER_KEY_PATH", "TELLER_ENVIRONMENT"):
+        monkeypatch.delenv(name, raising=False)
+    monkeypatch.delenv("LLMOPENFINANCE_OPEN_FINANCE", raising=False)
+    for name in list(os.environ):  # the developer's shell may export pyllmrouter switches (web search, quota...)
+        if name.startswith("LLMROUTER_"):
+            monkeypatch.delenv(name, raising=False)
+    set_current(None)
+    set_home_currency("BRL")
+    yield
+    set_current(None)
+    set_home_currency("BRL")
 
 
 @pytest.fixture(autouse=True)

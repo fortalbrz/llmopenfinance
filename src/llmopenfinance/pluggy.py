@@ -36,6 +36,7 @@ from llmopenfinance.constants import (
     PLUGGY_API_URL,
     PLUGGY_PAGE_SIZE,
 )
+from llmopenfinance.providers import ProviderError
 
 logger = logging.getLogger(__name__)
 
@@ -45,18 +46,13 @@ _MAX_RETRY_WAIT_SECONDS = 60.0
 JsonDict = dict[str, Any]
 
 
-class PluggyError(RuntimeError):
+class PluggyError(ProviderError):
     """Raised when the Pluggy API answers with a non-success status.
 
     Attributes:
         status_code: HTTP status code (0 for transport errors).
         code: Pluggy error code from the body (e.g. ``ITEM_NOT_FOUND``), if any.
     """
-
-    def __init__(self, message: str, status_code: int = 0, code: str | None = None) -> None:
-        super().__init__(message)
-        self.status_code = status_code
-        self.code = code
 
 
 def _error_from_response(response: httpx.Response) -> PluggyError:
@@ -108,6 +104,9 @@ def _retry_wait_seconds(response: httpx.Response, attempt: int) -> float:
 class PluggyClient:
     """Minimal Pluggy API client with API-key caching, retries and pagination.
 
+    Attributes:
+        currency: Home currency of the provider (``BRL``).
+
     Args:
         client_id: Pluggy application clientId (env ``PLUGGY_USERNAME``).
         client_secret: Pluggy application clientSecret (env ``PLUGGY_PASSWORD``).
@@ -117,6 +116,8 @@ class PluggyClient:
         sleep: Sleep function (injectable for tests).
         clock: Monotonic clock (injectable for tests).
     """
+
+    currency = "BRL"
 
     def __init__(
         self,

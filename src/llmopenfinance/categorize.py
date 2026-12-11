@@ -119,6 +119,7 @@ SUBSCRIPTION_CATEGORIES = frozenset(
 # Ordered: first match wins. Patterns run on the accent-stripped, lower-cased description.
 _KEYWORD_RULES: tuple[tuple[str, str], ...] = (
     (r"pagamento (de )?fatura|pagto fatura|pag fatura|pgto fatura|fatura cartao|pagamento recebido", CARD_PAYMENT),
+    (r"credit (card|crd) (payment|autopay|auto ?pay)|card autopay|payment thank you", CARD_PAYMENT),  # Teller / US
     (r"mesma titularidade|entre contas|transf.* propria", OWN_TRANSFER),
     (r"amazon ?prime|prime ?video|primevideo", "Streaming de vídeo"),
     (

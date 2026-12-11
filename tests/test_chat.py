@@ -1,5 +1,6 @@
 """Tests for the pyllmrouter integration and the text tool-calling protocol (no network, scripted backend)."""
 
+import os
 from collections.abc import Callable
 from typing import Any
 
@@ -18,6 +19,7 @@ from llmopenfinance.chat import (
     provider_name,
     stream_turn,
 )
+from llmopenfinance.settings import LlmSettings
 from llmopenfinance.tools import BASE_TOOLS, ToolCall, ToolResult
 from tests.fakes import Reply, ScriptedChat, scripted, tool_call
 
@@ -53,6 +55,33 @@ def test_create_llm_auto_defers_to_pyllmrouter(monkeypatch: pytest.MonkeyPatch, 
     llm = create_llm(provider)
     assert llm.provider is Provider.OLLAMA
     assert llm.model  # the provider's default model
+
+
+def test_create_llm_never_enables_web_search(monkeypatch: pytest.MonkeyPatch):
+    """Financial data must not reach web search, even when the environment turns it on."""
+    monkeypatch.setenv("LLMROUTER_WEB_SEARCH", "1")
+    assert create_llm("ollama").web_search is False
+
+
+def test_create_llm_settings_switch_on_quota_sets_the_variable(monkeypatch: pytest.MonkeyPatch):
+    monkeypatch.delenv("LLMROUTER_SWITCH_ON_QUOTA", raising=False)
+    create_llm("ollama", settings=LlmSettings(switch_on_quota=False))
+    assert "LLMROUTER_SWITCH_ON_QUOTA" not in os.environ
+    create_llm("ollama", settings=LlmSettings(switch_on_quota=True))
+    assert os.environ["LLMROUTER_SWITCH_ON_QUOTA"] == "1"
+    monkeypatch.delenv("LLMROUTER_SWITCH_ON_QUOTA")
+
+
+@pytest.mark.parametrize(("failover", "model"), [(False, ""), (True, "m1")])
+def test_create_llm_auto_resolves_one_provider_without_failover_or_with_a_model(
+    monkeypatch: pytest.MonkeyPatch, failover: bool, model: str
+):
+    monkeypatch.delenv("LLMROUTER_PROVIDER", raising=False)
+    monkeypatch.setattr("llmopenfinance.chat.detect_provider", lambda: "llamacpp")
+    llm = create_llm("auto", model, settings=LlmSettings(failover=failover))
+    assert llm.provider is Provider.LLAMACPP
+    if model:
+        assert llm.model == model
 
 
 def test_create_llm_unknown_provider_raises_llm_error():

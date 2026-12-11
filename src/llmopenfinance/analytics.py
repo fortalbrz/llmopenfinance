@@ -19,7 +19,7 @@ import statistics
 import threading
 from collections import Counter, defaultdict
 from collections.abc import Sequence
-from datetime import date, datetime
+from datetime import date, datetime, timedelta, timezone
 from typing import Any
 
 import duckdb
@@ -41,19 +41,93 @@ _TRAILING_SQL_RE = re.compile(r";(?:\s|--[^\n]*|/\*.*?\*/)*\Z", re.DOTALL)
 # ---------------------------------------------------------------------------
 
 
-def today_brt() -> date:
-    """Return today's date in Brazilian time (UTC-3).
+_CURRENCY_SYMBOLS = {"BRL": "R$", "USD": "$", "EUR": "€", "GBP": "£", "CAD": "CA$"}
+_HOME_CURRENCY = ["BRL"]  # one-element list: set once at start-up by set_home_currency, read by money()
+
+
+def set_home_currency(code: str) -> None:
+    """Choose the currency :func:`money` formats and the time zone :func:`today_local` uses (process-wide).
+
+    Args:
+        code: ISO 4217 code of the Open Finance provider (``BRL`` for Pluggy, ``USD`` for Teller).
+    """
+    _HOME_CURRENCY[0] = code.strip().upper() or "BRL"
+
+
+def home_currency() -> str:
+    """Return the current home currency code.
+
+    Returns:
+        str: ISO 4217 code.
+    """
+    return _HOME_CURRENCY[0]
+
+
+def currency_symbol(code: str | None = None) -> str:
+    """Return the symbol of a currency (the code itself when unknown).
+
+    Args:
+        code: ISO 4217 code (default: the home currency).
+
+    Returns:
+        str: ``R$``, ``$``... or the code.
+    """
+    code = (code or home_currency()).upper()
+    return _CURRENCY_SYMBOLS.get(code, code)
+
+
+def today_local() -> date:
+    """Return today's date in the home market's time zone (BRT for BRL; US Eastern for USD).
+
+    US Eastern uses ``zoneinfo`` and falls back to a fixed UTC-5 where no tz database is installed.
 
     Returns:
         date: Local date.
     """
+    if home_currency() == "USD":
+        try:
+            from zoneinfo import ZoneInfo
+
+            return datetime.now(ZoneInfo("America/New_York")).date()
+        except Exception:  # ZoneInfoNotFoundError on Windows without tzdata
+            return datetime.now(timezone(timedelta(hours=-5), "ET")).date()
     return datetime.now(BRT).date()
 
 
-def brl(value: float | None) -> str:
-    """Format a number as Brazilian Real, following the process language.
+def today_brt() -> date:
+    """Return today's date in the home market's time zone (kept under its original name).
 
-    pt-BR uses ``.`` for thousands and ``,`` for decimals (``R$ 1.234,56``); English swaps them (``R$ 1,234.56``).
+    Returns:
+        date: Local date.
+    """
+    return today_local()
+
+
+def money(value: float | None, currency: str | None = None) -> str:
+    """Format an amount in a currency, following the process language for the separators.
+
+    pt-BR uses ``.`` for thousands and ``,`` for decimals (``R$ 1.234,56``); English swaps them (``$1,234.56``).
+    ``R$`` is followed by a space (``R$ 1,234.56``); other symbols are not.
+
+    Args:
+        value: Amount (``None`` renders as ``"—"``).
+        currency: ISO 4217 code (default: the home currency).
+
+    Returns:
+        str: Formatted amount.
+    """
+    if value is None:
+        return "—"
+    symbol = currency_symbol(currency)
+    text = f"{abs(value):,.2f}"
+    if get_language() == "pt-BR":
+        text = text.replace(",", "X").replace(".", ",").replace("X", ".")
+    sep = " " if symbol == "R$" or len(symbol) > 2 else ""
+    return f"-{symbol}{sep}{text}" if value < 0 else f"{symbol}{sep}{text}"
+
+
+def brl(value: float | None) -> str:
+    """Format an amount in the home currency (original name, used across the snapshot).
 
     Args:
         value: Amount (``None`` renders as ``"—"``).
@@ -61,12 +135,7 @@ def brl(value: float | None) -> str:
     Returns:
         str: Formatted amount.
     """
-    if value is None:
-        return "—"
-    text = f"{abs(value):,.2f}"
-    if get_language() == "pt-BR":
-        text = text.replace(",", "X").replace(".", ",").replace("X", ".")
-    return f"-R$ {text}" if value < 0 else f"R$ {text}"
+    return money(value)
 
 
 def month_start(today: date, months_back: int) -> date:
