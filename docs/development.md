@@ -58,7 +58,11 @@ shows up as spending (the credit-card sign mapping is the one assumption, see
    `enum`, `format` and min/max wherever they apply.
 3. Add tests in `test_analytics.py` (exact values on the synthetic dataset) and add the tool to
    `test_tools.py::test_every_tool_runs`.
-4. Keep tool lists and descriptions static. They are rendered into the system prompt (`ToolSpec.describe`), and a stable prefix lets providers with prompt caching reuse it.
+4. Before adding a tool for a new slice of transactions, check whether `ask_data` already covers it: extend its closed
+   enums (`semantic.METRICS`, `MEASURES`, `GROUPS`, `ORDERS`) and the fixed fragment maps in `semantic.py`, never by
+   interpolating model text into SQL. Array arguments (`"type": "array"`, `items`, `maxItems`) are supported by
+   `validate_arguments`.
+5. Keep tool lists and descriptions static. They are rendered into the system prompt (`ToolSpec.describe`), and a stable prefix lets providers with prompt caching reuse it.
 
 
 ## Web page smoke test (synthetic data)

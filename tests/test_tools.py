@@ -250,7 +250,7 @@ def test_months_schema_is_localised_in_every_tool_that_has_it(use_language: Call
         for spec in build_base_tools()
         if "months" in spec.parameters["properties"]
     ]
-    assert len(months) == 4
+    assert len(months) == 5
     assert all(m["description"] == "Number of months (includes the current one)." for m in months)
     assert all(m["type"] == "integer" and m["minimum"] == 1 and m["maximum"] == 24 for m in months)
 
@@ -443,3 +443,19 @@ def test_subscriptions_tool_localised(
     assert not result.is_error, result.content
     assert present in result.content
     assert absent not in result.content
+
+
+ARRAY_SCHEMA = {
+    "type": "object",
+    "properties": {"names": {"type": "array", "items": {"type": "string"}, "maxItems": 2}},
+}
+
+
+def test_validate_arguments_arrays():
+    assert validate_arguments({"names": ["a", "b"]}, ARRAY_SCHEMA) == {"names": ["a", "b"]}
+    assert validate_arguments({"names": "a"}, ARRAY_SCHEMA) == {"names": ["a"]}  # a bare string is wrapped
+    assert validate_arguments({"names": ["a", "", None]}, ARRAY_SCHEMA) == {"names": ["a"]}
+    with pytest.raises(ValueError, match="names"):
+        validate_arguments({"names": ["a", 1]}, ARRAY_SCHEMA)
+    with pytest.raises(ValueError, match="maxItems"):
+        validate_arguments({"names": ["a", "b", "c"]}, ARRAY_SCHEMA)

@@ -19,7 +19,7 @@ from typing import Any
 
 import duckdb
 
-from llmopenfinance import analytics
+from llmopenfinance import analytics, semantic
 from llmopenfinance.constants import TOOL_RESULT_MAX_CHARS, TOOL_ROW_LIMIT
 from llmopenfinance.i18n import t
 
@@ -98,6 +98,27 @@ _JSON_TYPES: dict[str, tuple[type, ...]] = {
 }
 
 
+def _coerce_array(name: str, value: Any, schema: Mapping[str, Any]) -> list[Any]:
+    """Validate an ``array`` argument (a bare scalar is wrapped: small models often send ``"x"`` for ``["x"]``).
+
+    Args:
+        name: Argument name (for messages).
+        value: Raw value.
+        schema: Property schema with ``items`` and an optional ``maxItems``.
+
+    Returns:
+        list[Any]: The validated items, empty strings dropped.
+
+    Raises:
+        ValueError: When an item does not match ``items`` or there are more than ``maxItems``.
+    """
+    items = value if isinstance(value, list) else [value]
+    clean = [_coerce(name, item, schema.get("items", {})) for item in items if item is not None and item]
+    if "maxItems" in schema and len(clean) > schema["maxItems"]:
+        raise ValueError(t("tool.error.out_of_range", name=name, bound="maxItems", limit=schema["maxItems"]))
+    return clean
+
+
 def _coerce(name: str, value: Any, schema: Mapping[str, Any]) -> Any:
     """Validate (and leniently coerce) one argument.
 
@@ -115,6 +136,8 @@ def _coerce(name: str, value: Any, schema: Mapping[str, Any]) -> Any:
         ValueError: When the value does not match the schema.
     """
     expected = schema.get("type")
+    if expected == "array":
+        return _coerce_array(name, value, schema)
     if expected in {"integer", "number"} and isinstance(value, str):
         try:
             value = int(value) if expected == "integer" else float(value)
@@ -195,6 +218,23 @@ def _months() -> dict[str, Any]:
     return {"type": "integer", "minimum": 1, "maximum": 24, "description": t("tool.param.months")}
 
 
+def _names(description_key: str) -> dict[str, Any]:
+    """Build the schema of an entity-name list argument of ``ask_data``.
+
+    Args:
+        description_key: Message key of the description.
+
+    Returns:
+        dict[str, Any]: An ``array`` of strings capped at ``MAX_ENTITIES`` items.
+    """
+    return {
+        "type": "array",
+        "items": {"type": "string"},
+        "maxItems": semantic.MAX_ENTITIES,
+        "description": t(description_key),
+    }
+
+
 def sql_schema_doc() -> str:
     """Describe the queryable views and tables for the ``run_sql`` tool, in the process language.
 
@@ -227,6 +267,10 @@ def _cashflow(con: duckdb.DuckDBPyConnection, args: dict[str, Any]) -> Any:
 
 def _merchants(con: duckdb.DuckDBPyConnection, args: dict[str, Any]) -> Any:
     return analytics.top_merchants(con, months=args.get("months", 3), limit=args.get("limit", 10))
+
+
+def _ask_data(con: duckdb.DuckDBPyConnection, args: dict[str, Any]) -> Any:
+    return semantic.ask_data(con, args)
 
 
 def _sql(con: duckdb.DuckDBPyConnection, args: dict[str, Any]) -> Any:
@@ -279,6 +323,43 @@ def build_base_tools() -> tuple[ToolSpec, ...]:
                 },
             },
             _transactions,
+        ),
+        ToolSpec(
+            "ask_data",
+            t("tool.ask_data.description"),
+            {
+                "type": "object",
+                "properties": {
+                    "metric": {
+                        "type": "string",
+                        "enum": list(semantic.METRICS),
+                        "description": t("tool.ask_data.metric"),
+                    },
+                    "measure": {
+                        "type": "string",
+                        "enum": list(semantic.MEASURES),
+                        "description": t("tool.ask_data.measure"),
+                    },
+                    "group_by": {
+                        "type": "string",
+                        "enum": list(semantic.GROUPS),
+                        "description": t("tool.ask_data.group_by"),
+                    },
+                    "kind": {"type": "string", "enum": list(analytics.KINDS)},
+                    "account_type": {"type": "string", "enum": ["BANK", "CREDIT"]},
+                    "months": _months(),
+                    "date_from": {"type": "string", "format": "date", "description": t("tool.ask_data.date")},
+                    "date_to": {"type": "string", "format": "date", "description": t("tool.ask_data.date")},
+                    "min_amount": {"type": "number", "minimum": 0},
+                    "max_amount": {"type": "number", "minimum": 0},
+                    "merchants": _names("tool.ask_data.merchants"),
+                    "categories": _names("tool.ask_data.categories"),
+                    "accounts": _names("tool.ask_data.accounts"),
+                    "order": {"type": "string", "enum": list(semantic.ORDERS), "description": t("tool.ask_data.order")},
+                    "limit": {"type": "integer", "minimum": 1, "maximum": TOOL_ROW_LIMIT},
+                },
+            },
+            _ask_data,
         ),
         ToolSpec(
             "detect_subscriptions",

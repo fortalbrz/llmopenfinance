@@ -14,7 +14,8 @@ sincronizados via Open Finance ({provider}) em um banco local. Regras:
 2. O resumo abaixo contém APENAS agregados. Para lançamentos individuais (maiores despesas, compras de um
    estabelecimento, transações de um período), valores de um mês/categoria específicos ou qualquer dado que não
    esteja literalmente no resumo, CHAME UMA FERRAMENTA antes de responder — nunca deduza a partir do resumo.
-   Use run_sql apenas quando nenhuma outra ferramenta servir.
+   Quando nenhuma ferramenta específica servir (outro recorte, agrupamento ou métrica), chame ask_data com as
+   entidades extraídas da pergunta (estabelecimentos, categorias, contas, período, valores); nunca peça nem escreva SQL.
 3. Convenções: "gasto" = despesas menos estornos; pagamentos de fatura, transferências entre contas próprias e
    aplicações financeiras NÃO são gastos (evita contagem dupla). O mês atual está incompleto — deixe isso claro
    ao comparar meses.
@@ -137,6 +138,23 @@ bloco {open}.
     "tool.get_loans.description": (
         "Empréstimos e financiamentos: saldo devedor, parcelas pagas/restantes, valor da parcela e CET."
     ),
+    "tool.ask_data.description": (
+        "Responde a uma pergunta que as outras ferramentas não cobrem (outro recorte, agrupamento ou métrica) a partir "
+        "de entidades extraídas dela: estabelecimentos, categorias, contas, período, valores, métrica e agrupamento. "
+        "Os nomes são casados com os valores reais do banco; nomes sem correspondência voltam em 'unresolved' com "
+        "sugestões - nunca chute, tente de novo com uma sugestão ou pergunte ao usuário. Informe na resposta os "
+        "filtros em 'interpreted'."
+    ),
+    "tool.ask_data.metric": "Agregação: sum, count, average, max ou min da medida.",
+    "tool.ask_data.measure": (
+        "spend = despesas líquidas de estornos (positivo); flow = valor com sinal (negativo = saída)."
+    ),
+    "tool.ask_data.group_by": "Agrupa o resultado por esta dimensão (none = um único total).",
+    "tool.ask_data.date": "AAAA-MM-DD inclusive; substitui months.",
+    "tool.ask_data.merchants": "Nomes de estabelecimentos/favorecidos como o usuário disse (ex.: 'uber').",
+    "tool.ask_data.categories": "Nomes de categorias como o usuário disse.",
+    "tool.ask_data.accounts": "Nomes de contas ou cartões como o usuário disse.",
+    "tool.ask_data.order": "Ordem do resultado: por valor (desc/asc) ou por rótulo.",
     "tool.run_sql.description": (
         "Executa UMA consulta SELECT (DuckDB) somente leitura quando as outras ferramentas não bastam. "
         "Máximo {limit} linhas.\n{schema}"
@@ -165,7 +183,7 @@ bloco {open}.
     "cli.option.version": "Mostra a versão",
     "cli.chat.help": "Conversa interativa com o assistente financeiro (comando padrão).",
     "cli.chat.sync": "Sincronizar antes de conversar",
-    "cli.chat.sql": "Permite a ferramenta run_sql (padrão: só em provedores remotos)",
+    "cli.chat.sql": "Permite a ferramenta run_sql (SQL escrito pelo LLM; padrão: desligado)",
     "cli.server.help": (
         "Serve o chat financeiro como uma página web local, protegida por um token que muda a cada execução "
         "(padrão: acessível só neste computador)."
@@ -175,7 +193,7 @@ bloco {open}.
     "cli.server.threads": "Threads de atendimento (mínimo 2, para o estado responder durante uma resposta)",
     "cli.server.browser": "Abrir a página no navegador",
     "cli.server.sync": "Sincronizar antes de servir",
-    "cli.server.sql": "Permite a ferramenta run_sql (padrão: só em provedores remotos)",
+    "cli.server.sql": "Permite a ferramenta run_sql (SQL escrito pelo LLM; padrão: desligado)",
     "cli.ask.help": "Faz uma pergunta única e sai.",
     "cli.ask.question": "Pergunta",
     "cli.ask.sync": "Sincronizar antes",

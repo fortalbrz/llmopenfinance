@@ -94,8 +94,9 @@ llmopenfinance [GLOBAL OPTIONS] chat [--sync/--no-sync] [--sql/--no-sql]
 ```
 
 - `--no-sync` skips the Pluggy sync at start-up. It is skipped automatically when the Pluggy credentials are missing.
-- `--sql/--no-sql` exposes the guarded `run_sql` tool. By default it is on for remote providers and off for the local
-  ones (`ollama`, `llamacpp`), whose small models handle it less well.
+- `--sql/--no-sql` exposes the guarded `run_sql` tool, where the model writes one `SELECT` itself. It is off by default
+  for every provider. Without it the model answers uncommon questions with `ask_data`, which works from extracted
+  entities and never from model-written SQL (see [architecture](architecture.md#how-ask_data-works)).
 
 When the chat starts it shows the banner (version, provider, model and language), then the usual ready line. See
 [Look and feel](#look-and-feel).
@@ -134,7 +135,7 @@ Without it, `server` prints the install line and exits with status 1 before doin
 | `--threads` | `4` | Waitress worker threads, at least 2, so the page can read its state while an answer or a sync is streaming |
 | `--browser/--no-browser` | on | Open the page in the default browser after the address has been checked (see below) |
 | `--sync/--no-sync` | on | Sync Pluggy data first; skipped automatically when the credentials are missing (as in `chat`) |
-| `--sql/--no-sql` | on for remote providers, off for local ones | Expose the guarded `run_sql` tool (as in `chat`) |
+| `--sql/--no-sql` | off | Expose the guarded `run_sql` tool (as in `chat`) |
 
 Start-up goes from the cheapest check to the most expensive: the `web` extra (Flask **and** Waitress), the optional sync,
 the LLM connection check (the same messages as `chat`), and a check that the address can be bound. Only then does it
@@ -273,7 +274,7 @@ catalogue and snapshot) takes a few thousand tokens, so if a local model seems t
 Ollama server with a larger context, for example `OLLAMA_CONTEXT_LENGTH=16384`.
 
 For a remote provider the chat prints a privacy notice (the snapshot and the tool rows go to that provider), and
-`run_sql` is on by default. Prefer a local provider for private data.
+`run_sql` is off unless you pass `--sql`. Prefer a local provider for private data.
 
 Tools are called through a text protocol on top of pyllmrouter's plain chat, so every provider works the same way (see
 [architecture](architecture.md#how-tools-are-called)). Large hosted models follow it reliably. Small local models

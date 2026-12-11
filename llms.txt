@@ -12,7 +12,7 @@ LLM layer: `pyllmrouter >= 0.4.7`. `[llm]` keys: `provider` (name/alias/`auto`),
 
 Commands: `llmopenfinance` / `chat`, `server`, `ask "question"`, `sync [--force]`, `status`, `connect [--sandbox]`, `items add|list|remove`, `config`, `models`, `describe` (JSON for agents), `ver`. Global options: `--provider/-p`, `--model/-m`, `--open-finance`, `--db`, `-v`, `--version`. Chat commands: `/help /summary /sync /reset /history exit` (pt-BR aliases `/ajuda /resumo /historico sair` work too).
 
-Tools the model may call (text protocol `<fn_call>`/`<fn_result>`, not native tool calling): `cashflow_summary`, `credit_card_bills`, `detect_subscriptions`, `get_accounts`, `get_investments`, `get_loans`, `query_transactions`, `spending_by_category`, `top_merchants`, and the guarded `run_sql` (SELECT only, sandboxed read-only DuckDB; on by default for remote providers, off for local ones).
+Tools the model may call (text protocol `<fn_call>`/`<fn_result>`, not native tool calling): `ask_data`, `cashflow_summary`, `credit_card_bills`, `detect_subscriptions`, `get_accounts`, `get_investments`, `get_loans`, `query_transactions`, `spending_by_category`, `top_merchants`, . `ask_data` is the fallback when no fixed tool fits: the model extracts entities (merchants, categories, accounts, period, amounts, metric, grouping) into a closed schema, the code matches them to real database values and runs a parameterised query; the model never writes SQL. The guarded `run_sql` (model-written SELECT, sandboxed read-only DuckDB) is opt-in via `--sql` and off by default for every provider.
 
 Privacy: a local provider (`ollama`, `llamacpp`) keeps everything on the machine apart from the Pluggy/Teller sync. Remote providers receive the aggregate snapshot and capped (100-row) tool results. Teller access tokens live in `<data_dir>/teller_tokens.json` (owner-only) and are never logged.
 
@@ -24,7 +24,7 @@ Privacy: a local provider (`ollama`, `llamacpp`) keeps everything on the machine
 - [Configuration](docs/configuration.md): `.env` + `config.toml`, precedence, setting-to-variable map, pyllmrouter failover / quota switching
 - [Pluggy setup](docs/pluggy-setup.md): Brazil (Meu Pluggy, clientId / clientSecret, connecting banks)
 - [Teller setup](docs/teller-setup.md): USA (application, mTLS certificate, Teller Connect, token store, data mapping, sign convention)
-- [Architecture](docs/architecture.md): modules, data flow, text tool protocol, safety of `run_sql`, error handling
+- [Architecture](docs/architecture.md): modules, data flow, text tool protocol, `ask_data` entity grounding, safety of `run_sql`, error handling
 - [Development](docs/development.md): checks, live smoke tests, adding a tool
 - [Agent / contributor rules](AGENTS.md): operating model (non-stop batch), verified API facts, testing and git rules
 - [Environment template](.env.example) and [config template](config.example.toml)
@@ -46,6 +46,7 @@ Privacy: a local provider (`ollama`, `llamacpp`) keeps everything on the machine
 - [src/llmopenfinance/store.py](src/llmopenfinance/store.py): DuckDB schema, row mappers, sandboxed read-only connection
 - [src/llmopenfinance/categorize.py](src/llmopenfinance/categorize.py): local pt-BR categories, keyword rules, sign / kind classification
 - [src/llmopenfinance/analytics.py](src/llmopenfinance/analytics.py): SQL analytics, `money()` / `set_home_currency()`, snapshot
+- [src/llmopenfinance/semantic.py](src/llmopenfinance/semantic.py): `ask_data` entity grounding and parameterised query builder (no model-written SQL)
 - [src/llmopenfinance/tools.py](src/llmopenfinance/tools.py), [agent.py](src/llmopenfinance/agent.py), [chat.py](src/llmopenfinance/chat.py): tools, tool loop, pyllmrouter integration
 - [src/llmopenfinance/session.py](src/llmopenfinance/session.py), [ui.py](src/llmopenfinance/ui.py), [web.py](src/llmopenfinance/web.py): front-end core, terminal UI, web chat
 - [src/llmopenfinance/i18n.py](src/llmopenfinance/i18n.py), [messages_pt.py](src/llmopenfinance/messages_pt.py), [messages_en.py](src/llmopenfinance/messages_en.py): language and message catalogs

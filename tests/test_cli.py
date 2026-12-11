@@ -779,7 +779,7 @@ PT_GOLDEN: list[tuple[str, dict[str, object], str]] = [
     ("cli.option.version", {}, "Mostra a versão"),
     ("cli.chat.help", {}, "Conversa interativa com o assistente financeiro (comando padrão)."),
     ("cli.chat.sync", {}, "Sincronizar antes de conversar"),
-    ("cli.chat.sql", {}, "Permite a ferramenta run_sql (padrão: só em provedores remotos)"),
+    ("cli.chat.sql", {}, "Permite a ferramenta run_sql (SQL escrito pelo LLM; padrão: desligado)"),
     ("cli.ask.help", {}, "Faz uma pergunta única e sai."),
     ("cli.ask.question", {}, "Pergunta"),
     ("cli.ask.sync", {}, "Sincronizar antes"),

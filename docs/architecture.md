@@ -21,6 +21,7 @@ src/llmopenfinance/
 ├── categorize.py  Local pt-BR taxonomy, keyword rules, sign and kind classification
 ├── sync.py        Resilient per-item sync with an immutable SyncReport
 ├── analytics.py   Deterministic SQL analytics, recurring-charge detection, guarded SELECT, snapshot
+├── semantic.py    `ask_data`: entity grounding + parameterised query builder (no model-written SQL)
 ├── tools.py       Tool registry: validation, memoization, output caps, text rendering for the prompt
 ├── chat.py        The pyllmrouter integration: create_llm and the text tool-call protocol over its plain chat
 └── agent.py       System prompt (pt-BR or en, by language) and the tool loop (FinanceAssistant)
@@ -170,15 +171,36 @@ no chat or sync logic of its own.
 | `type` decides the sign | Pluggy normalizes `type`: purchases are always `DEBIT`, even on cards whose raw amounts are positive. `flow = -abs(amount)` for DEBIT. |
 | Card bill payments and own-account transfers are kinds of `transfer` | Otherwise the bank-side bill payment and the card purchases would both count as spending. |
 | Local categorization | Pluggy's categorization is paid after the trial. Local categories keep monthly aggregates consistent over time. |
-| Snapshot + tools + optional `run_sql` | The snapshot answers broad questions in zero tool rounds. Curated tools give exact, testable numbers. `run_sql` covers the long tail (on by default only for remote providers). |
+| Snapshot + tools + `ask_data` (+ opt-in `run_sql`) | The snapshot answers broad questions in zero tool rounds. Curated tools give exact, testable numbers. `ask_data` covers the long tail through entities, not SQL. `run_sql` is opt-in (`--sql`), off for every provider. |
+| Entity extraction instead of model-written SQL | The model fills a closed schema; code grounds each name against the values in the database and builds the query from fixed fragments with bound parameters. A wrong or unknown name is reported, never guessed. See [How `ask_data` works](#how-ask_data-works). |
 | pyllmrouter only, no provider code in this project | One chat API over eight backends, with detection, retries, timeouts and rollback maintained in one place. The price is that it is plain text: no native tool calling, no `think` / `num_ctx` / token-limit knobs, no stop reasons. |
 | Text tool protocol (`<fn_call>` / `<fn_result>`) | The only way to get tools on every pyllmrouter provider alike. See [How tools are called](#how-tools-are-called). |
 | Tool rounds are compacted out of the history | Intermediate calls and rows are only needed to write the answer, and context is scarce on small local models. |
 | `/sync` resets the conversation | The snapshot is part of the system prompt, so the conversation must restart when the data changes. |
 
+## How `ask_data` works
+
+`ask_data` (module `semantic.py`) answers questions the fixed tools cannot (another slice, grouping or metric) without
+the model ever writing SQL:
+
+1. **Extraction (the model)**: the model reads the question and fills a closed JSON schema: `metric`
+   (`sum`, `count`, `average`, `max`, `min`), `measure` (`spend` or signed `flow`), `group_by` (month, year, weekday,
+   category, merchant, account, account type, kind), `kind`, `account_type`, a period (`months` or
+   `date_from`/`date_to`), `min_amount`/`max_amount`, `order`, `limit`, and the free-text entity lists `merchants`,
+   `categories` and `accounts` (at most 10 names each). Unknown enum values are rejected like in any other tool.
+2. **Grounding (the code)**: every name is matched to a value that exists in `v_transactions`, ignoring case and
+   accents: exact value first, then substring, then a fuzzy match (difflib, ratio 0.75, also against single words, so
+   `netfliks` reaches `NETFLIX.COM`). All matches are used and listed in `resolved`. A name with no match goes to
+   `unresolved` with the closest real values; when a slot matches nothing at all, no query runs.
+3. **Query (the code)**: one `SELECT` is assembled from fixed fragments chosen by the enums; the matched values and all
+   other values are bound parameters. Results are grouped per currency (never summed across currencies), row-capped,
+   and returned with `interpreted` (the filters actually applied), `groups` and per-currency `totals`.
+
+The connection is the same read-only one used by every tool.
+
 ## Safety of `run_sql`
 
-The tool has three layers of protection:
+`run_sql` is opt-in (`--sql`) and off by default. When enabled, the tool has three layers of protection:
 
 1. **Read-only connection**: `enable_external_access=false` and `lock_configuration=true` together block
    writes, file reads, `COPY` and `ATTACH`.
@@ -208,6 +230,7 @@ The project follows the non-stop batch policy from AGENTS.md:
 | `tests/conftest.py` | Synthetic Pluggy dataset (11 months, two accounts, subscriptions, refunds, installments, card payments, investments, loans) and `FakePluggy` |
 | `test_pluggy.py` | `httpx.MockTransport`: auth caching and refresh, 401 re-auth, 429 `RateLimit-Reset`, cursor pagination |
 | `test_store.py`, `test_categorize.py` | Mappers, date and sign rules, sandbox enforcement |
+| `test_semantic.py` | `ask_data`: every metric × grouping, entity matching (exact/accent/substring/fuzzy/unresolved), injection payloads as data, per-currency totals |
 | `test_analytics.py`, `test_tools.py` | Exact aggregates, subscription detection, SQL guard and timeout, argument validation |
 | `test_chat.py` | The pyllmrouter wrapper and the text protocol: parsing sloppy blocks, withholding calls while streaming, escaping, language |
 | `tests/fakes.py` | `ScriptedChat`: a real pyllmrouter `BaseChat` whose backend replays scripted replies, so tests use pyllmrouter's own history and rollback |
