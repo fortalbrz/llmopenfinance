@@ -274,7 +274,7 @@ def load_dotenv(paths: Sequence[Path] | None = None, *, environ: dict[str, str] 
         loaded.append(path)
         is_cwd = default_paths and path == paths[0]
         for key, value in _parse_dotenv(text).items():
-            if is_cwd and key in blocked:
+            if is_cwd and key.upper() in blocked:
                 logger.warning("Ignoring %s from %s: only the user-level .env may set it", key, path)
                 continue
             if key.startswith(_DOTENV_PREFIXES) and value and not target.get(key):

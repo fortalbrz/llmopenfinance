@@ -25,7 +25,7 @@ from contextlib import closing
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 
-from pyllmrouter import BaseChat, LLMError, create_chat, detect_provider
+from pyllmrouter import BaseChat, LLMError, create_chat, detect_provider, normalize_provider
 
 from llmopenfinance.constants import LLM_TEMPERATURE, LOCAL_PROVIDERS
 from llmopenfinance.i18n import t
@@ -96,6 +96,21 @@ Event = TextDelta | ToolCallsReady
 # ---------------------------------------------------------------------------
 
 
+def _is_local_name(name: str) -> bool:
+    """Tell whether a provider name or alias (``llama.cpp``, ``ollama-server`` ...) is a local provider.
+
+    Args:
+        name: Provider name or alias as typed.
+
+    Returns:
+        bool: ``True`` for a local provider; an unknown name counts as not local.
+    """
+    try:
+        return normalize_provider(name).value in LOCAL_PROVIDERS
+    except (ValueError, LLMError):
+        return False
+
+
 def create_llm(provider: str | None = None, model: str = "", *, settings: LlmSettings | None = None) -> BaseChat:
     """Create the pyllmrouter chat for ``provider``.
 
@@ -117,9 +132,8 @@ def create_llm(provider: str | None = None, model: str = "", *, settings: LlmSet
         automatic = chosen is None and not os.environ.get("LLMROUTER_PROVIDER")
         if automatic and (not settings.failover or model):  # a failover router ignores ``model``
             chosen = detect_provider()
-        target = (chosen or os.environ.get("LLMROUTER_PROVIDER") or "").strip().lower()
         # A local model must stay local: never let quota switching fail over to a cloud provider.
-        if settings.switch_on_quota and target not in LOCAL_PROVIDERS:
+        if settings.switch_on_quota and not _is_local_name(chosen or os.environ.get("LLMROUTER_PROVIDER") or ""):
             os.environ.setdefault("LLMROUTER_SWITCH_ON_QUOTA", "1")  # pyllmrouter reads this variable
     return create_chat(chosen, model or None, web_search=False)  # never let financial data reach web search
 

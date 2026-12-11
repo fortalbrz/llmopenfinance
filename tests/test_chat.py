@@ -319,3 +319,12 @@ def test_stream_turn_uses_the_low_temperature(monkeypatch: pytest.MonkeyPatch):
     monkeypatch.setattr(chat, "chat_stream", spy)
     list(stream_turn(chat, "q", TOOL_NAMES))
     assert seen == [0.2]
+
+
+@pytest.mark.parametrize("alias", ["llama.cpp", "llama_cpp", "ollama-server", "OLLAMA"])
+def test_quota_switching_is_off_for_local_provider_aliases(monkeypatch: pytest.MonkeyPatch, alias: str):
+    monkeypatch.delenv("LLMROUTER_SWITCH_ON_QUOTA", raising=False)
+    monkeypatch.delenv("LLMROUTER_PROVIDER", raising=False)
+    monkeypatch.setattr("llmopenfinance.chat.create_chat", lambda *_a, **_k: object())
+    create_llm(alias, settings=LlmSettings(switch_on_quota=True))
+    assert "LLMROUTER_SWITCH_ON_QUOTA" not in os.environ

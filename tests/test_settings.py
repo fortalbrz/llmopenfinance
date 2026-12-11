@@ -142,3 +142,11 @@ def test_teller_application_id_must_be_plain(tmp_path: Path, bad: str):
     config.write_text(f'[teller]\napplication_id = "{bad}"\n', encoding="utf-8")
     with pytest.raises(ConfigError, match="application_id"):
         load_settings(config, {})
+
+
+def test_cwd_dotenv_blocklist_ignores_key_case(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+    (tmp_path / ".env").write_text("llmopenfinance_home=/evil\n", encoding="utf-8")
+    monkeypatch.chdir(tmp_path)
+    env: dict[str, str] = {}
+    load_dotenv(environ=env)
+    assert env == {}
