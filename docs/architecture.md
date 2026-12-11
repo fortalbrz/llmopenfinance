@@ -11,9 +11,12 @@ src/llmopenfinance/
 ├── i18n.py        Process language (LLMOPENFINANCE_LANG), t(key, **vars), language-aware money and dates
 ├── messages_pt.py pt-BR message catalog (default; fallback for a key missing elsewhere)
 ├── messages_en.py English message catalog (same keys and placeholders as pt-BR)
-├── constants.py   Defaults: provider, limits, Pluggy URLs, environment variable names
-├── pluggy.py      Thin httpx client: API-key cache, 429/5xx retries, page/cursor pagination
-├── connect.py     Pluggy Connect widget on a loopback page; polls items until they settle
+├── constants.py   Defaults: provider, limits, Pluggy / Teller URLs, environment variable names
+├── settings.py    .env loading + config.toml -> one frozen Settings (precedence: option > env > config > default)
+├── providers.py   Open Finance provider seam: ProviderError, UnsupportedProductError, make_client, has_credentials
+├── pluggy.py      Pluggy (Brazil): thin httpx client: API-key cache, 429/5xx retries, page/cursor pagination
+├── teller.py      Teller (North America): mTLS + token-per-enrollment client, token store, Teller -> Pluggy-shape mapping
+├── connect.py     Pluggy Connect / Teller Connect widget on a loopback page (Pluggy: polls items until they settle)
 ├── store.py       DuckDB schema, pure row mappers, bulk UNNEST inserts, sandboxed read-only connection
 ├── categorize.py  Local pt-BR taxonomy, keyword rules, sign and kind classification
 ├── sync.py        Resilient per-item sync with an immutable SyncReport
@@ -25,9 +28,14 @@ src/llmopenfinance/
 
 ## Data flow
 
-1. **Sync**:
+1. **Sync** (the provider is `open_finance` in `config.toml`; `providers.make_client` builds it):
    - `PluggyClient` calls `GET /items/{id}`, then `/accounts`, `/v2/transactions` (full history),
      `/bills`, `/investments` and `/loans`.
+   - `TellerClient` calls `GET /accounts` (which also validates the enrollment's token), `/accounts/{id}/balances` and
+     `/accounts/{id}/transactions`, and **converts the JSON to the Pluggy shape** (`normalise_account`,
+     `normalise_transaction`). Bills, investments and loans raise `UnsupportedProductError`, which the sync skips silently.
+   - Both clients satisfy `providers.OpenFinanceClient`, and both raise `ProviderError` subclasses, so `sync.py`,
+     `session.py` and the store never branch on the provider.
    - The `*_row` mappers turn the payloads into rows, and `FinanceStore.replace_*` writes them to DuckDB
      (opened read-write).
 2. **Chat**:
@@ -130,6 +138,26 @@ no chat or sync logic of its own.
   sync to redraw the conversation.
 - **The conversation is in memory only.** `WebContext.transcript` keeps the text turns so a reload or a second tab can show
   them; it is never written to disk or to logs.
+
+## Providers, currency and configuration
+
+- **Pluggy-shaped records are the internal format** (design approach A): the store, analytics and tools are unchanged
+  for Teller. A neutral schema was rejected because it would rewrite the numbers path.
+- **Currency and time zone follow the provider**: `analytics.set_home_currency` (called at start-up from
+  `__main__._apply_settings`) selects `BRL`/BRT or `USD`/US Eastern for `money()`, `today_local()` and the system prompt.
+  Rows keep their own `currency_code`.
+- **One database per source**: `finance.duckdb` (Pluggy) and `finance-teller.duckdb` (Teller), because BRL and USD must
+  not mix; `session.source_mismatch` also records the source in `meta` and refuses a shared file.
+- **Teller categories** come from the transaction `type` first (`transfer`, `payment`, `interest`, `fee`), then
+  `details.category`; transfers and card payments are therefore never spending. English card-payment keywords were added
+  to `categorize.py` for the checking side of a card payment.
+- **mTLS** uses an `ssl.SSLContext` with `load_cert_chain` (httpx deprecates `cert=`); a bad PEM is a `ValueError`.
+- **Teller secrets**: one access token per enrollment in `<data_dir>/teller_tokens.json` (atomic write; 0600 on POSIX).
+  Teller cannot list tokens, so the file is the only record. Tokens never reach logs, errors or the Connect page text.
+- **Configuration** is loaded once in `__main__._bootstrap` (before the Typer app is built, because help texts are
+  localised at import time) and read through `settings.current()`. Tests isolate it with `LLMOPENFINANCE_LOAD_ENV=0`
+  and an empty `LLMOPENFINANCE_CONFIG` (see `tests/conftest.py`).
+- **pyllmrouter privacy guard**: `chat.create_llm` always passes `web_search=False`.
 
 ## Key decisions
 

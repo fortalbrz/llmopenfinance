@@ -56,6 +56,9 @@ typecheck: ## Static type check
 check: format typecheck ## CI failure fix order: format -> lint fix -> pyrefly -> pytest -x
 	$(UV) run pytest -x -m "not live"
 
+graph: ## Build the graphify knowledge graph of src/ (use the /graphify src skill for the full flow)
+	graphify update src
+
 run: ## Run the main CLI, e.g. make run ARGS="--provider ollama"
 	$(UV) run llmopenfinance $(ARGS)
 

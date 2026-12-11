@@ -34,19 +34,17 @@ from pyllmrouter import UnknownProviderError, normalize_provider, provider_names
 from llmopenfinance import __version__, ui
 from llmopenfinance.chat import model_label, provider_name
 from llmopenfinance.constants import (
-    DEFAULT_DB_PATH,
     DEFAULT_PROVIDER,
-    DEFAULT_WEB_HOST,
-    DEFAULT_WEB_PORT,
-    DEFAULT_WEB_THREADS,
     ENV_DB_PATH,
     ENV_LANG,
     ENV_PLUGGY_CLIENT_ID,
     ENV_PLUGGY_CLIENT_SECRET,
     ENV_PLUGGY_ITEM_IDS,
     ENV_PROVIDER,
+    OPEN_FINANCE_PROVIDERS,
 )
 from llmopenfinance.i18n import format_date, get_language, t
+from llmopenfinance.providers import make_client, provider_currency
 from llmopenfinance.session import (
     BuildOptions,
     ChatSession,
@@ -54,9 +52,21 @@ from llmopenfinance.session import (
     Notice,
     build_assistant,
     has_pluggy_credentials,
+    missing_credentials_text,
     parse_command,
+    provider_text,
     run_command,
     run_sync,
+    source_mismatch,
+)
+from llmopenfinance.settings import (
+    ConfigError,
+    Settings,
+    current,
+    default_config_text,
+    load_dotenv,
+    load_settings,
+    set_current,
 )
 
 warnings.filterwarnings("ignore")
@@ -82,7 +92,41 @@ def _resolve_language() -> str:
         raise SystemExit(2) from exc
 
 
-# Must run before the Typer app below is built: its command help texts are localised at import time.
+def _apply_settings(settings: Settings) -> None:
+    """Install ``settings`` process-wide and align the money format / time zone with the provider.
+
+    Args:
+        settings: Merged settings.
+    """
+    from llmopenfinance.analytics import set_home_currency
+
+    set_current(settings)
+    set_home_currency(provider_currency(settings.open_finance))
+
+
+def _bootstrap() -> Settings:
+    """Load ``.env`` and ``config.toml`` (the environment wins), or exit with status 2 on a broken config.
+
+    Returns:
+        Settings: The active settings.
+
+    Raises:
+        SystemExit: With status 2 when ``config.toml`` is broken.
+    """
+    load_dotenv()
+    try:
+        settings = load_settings()
+    except ConfigError as exc:
+        typer.echo(f"config: {exc}", err=True)
+        raise SystemExit(2) from exc
+    os.environ.setdefault(ENV_LANG, settings.language)
+    _apply_settings(settings)
+    return settings
+
+
+# Must run before the Typer app below is built: its command help texts are localised at import time, and the
+# language, the default provider and the web defaults come from ``.env`` / ``config.toml``.
+_SETTINGS = _bootstrap()
 _resolve_language()
 
 
@@ -96,7 +140,7 @@ class _State:
     verbose: bool = False
     provider: str | None = None
     model: str = ""
-    db_path: Path = field(default_factory=lambda: DEFAULT_DB_PATH)
+    db_path: Path = field(default_factory=lambda: current().db_path)
 
 
 _state = _State()
@@ -122,6 +166,24 @@ def _validate_provider(value: str) -> str:
         except UnknownProviderError as exc:
             raise typer.BadParameter(t("llm.error.unknown_provider", provider=value, providers=_PROVIDERS)) from exc
     return value
+
+
+def _validate_open_finance(value: str) -> str:
+    """Check ``--open-finance`` (``pluggy`` or ``teller``).
+
+    Args:
+        value: What the user typed (empty = the configured source).
+
+    Returns:
+        str: The lower-cased value.
+
+    Raises:
+        typer.BadParameter: When the source is unknown.
+    """
+    low = value.strip().lower()
+    if low and low not in OPEN_FINANCE_PROVIDERS:
+        raise typer.BadParameter(t("cli.error.open_finance", value=value, providers=", ".join(OPEN_FINANCE_PROVIDERS)))
+    return low
 
 
 # Seam for tests: the browser is never opened from them.
@@ -162,8 +224,18 @@ def _configure(
             callback=_validate_provider,
             metavar="PROVIDER",
         ),
-    ] = DEFAULT_PROVIDER,
-    model: Annotated[str, typer.Option("--model", "-m", help=t("cli.option.model"))] = "",
+    ] = _SETTINGS.llm.provider,
+    model: Annotated[str, typer.Option("--model", "-m", help=t("cli.option.model"))] = _SETTINGS.llm.model,
+    open_finance: Annotated[
+        str,
+        typer.Option(
+            "--open-finance",
+            help=t("cli.option.open_finance", providers=" | ".join(OPEN_FINANCE_PROVIDERS)),
+            envvar="LLMOPENFINANCE_OPEN_FINANCE",
+            callback=_validate_open_finance,
+            metavar="SOURCE",
+        ),
+    ] = "",
     db: Annotated[str, typer.Option("--db", help=t("cli.option.db"), envvar=ENV_DB_PATH)] = "",
     version: Annotated[bool, typer.Option("--version", help=t("cli.option.version"))] = False,
 ) -> None:
@@ -174,7 +246,9 @@ def _configure(
     _state.verbose = verbose
     _state.provider = provider
     _state.model = model
-    _state.db_path = Path(db) if db else DEFAULT_DB_PATH
+    if open_finance and open_finance != current().open_finance:
+        _apply_settings(current().with_open_finance(open_finance))
+    _state.db_path = Path(db) if db else current().db_path
     logging.basicConfig(
         level=logging.INFO if verbose else logging.WARNING,
         format="%(levelname)s %(name)s: %(message)s",
@@ -189,14 +263,12 @@ def _configure(
 
 
 def _pluggy_client() -> Any:
-    """Create a Pluggy client from the environment.
+    """Create the client of the selected Open Finance provider (the name is historical).
 
     Returns:
-        Any: ``PluggyClient`` instance.
+        Any: ``PluggyClient`` or ``TellerClient``.
     """
-    from llmopenfinance.pluggy import PluggyClient
-
-    return PluggyClient.from_env()
+    return make_client(current())
 
 
 def _llm(provider: str | None, model: str) -> Any:
@@ -211,7 +283,7 @@ def _llm(provider: str | None, model: str) -> Any:
     """
     from llmopenfinance.chat import create_llm
 
-    return create_llm(provider, model)
+    return create_llm(provider, model, settings=current().llm)
 
 
 # ---------------------------------------------------------------------------
@@ -235,9 +307,10 @@ def _open_store(*, read_only: bool = False) -> Any:
             FinanceStore(_state.db_path).close()
         return FinanceStore(_state.db_path, read_only=True)
     store = FinanceStore(_state.db_path)
-    for item_id in os.environ.get(ENV_PLUGGY_ITEM_IDS, "").replace(";", ",").split(","):
-        if item_id.strip() and store.add_item(item_id.strip()):
-            logger.info("Registered item %s from %s", item_id.strip(), ENV_PLUGGY_ITEM_IDS)
+    if current().open_finance == "pluggy":
+        for item_id in current().pluggy.item_ids:
+            if store.add_item(item_id):
+                logger.info("Registered item %s from %s / config.toml", item_id, ENV_PLUGGY_ITEM_IDS)
     return store
 
 
@@ -400,7 +473,7 @@ def _maybe_sync(*, sync: bool) -> None:
     if not sync:
         return
     if not has_pluggy_credentials():
-        ui.show_notice(Notice("dim", t("cli.sync.skipped_no_credentials")))
+        ui.show_notice(Notice("dim", provider_text("cli.sync.skipped_no_credentials")))
         return
     _run_sync()
 
@@ -667,8 +740,11 @@ def _handle_items_add(item_ids: list[str], *, verify: bool = True) -> int:
     Returns:
         int: Exit code (1 if any id is invalid).
     """
-    from llmopenfinance.pluggy import PluggyError
+    from llmopenfinance.providers import ProviderError
 
+    if current().open_finance == "teller":
+        ui.show_notice(Notice("error", t("cli.items.add.teller_unsupported")))
+        return 1
     failed = 0
     client = _pluggy_client() if verify and has_pluggy_credentials() else None
     with _open_store() as store:
@@ -676,7 +752,7 @@ def _handle_items_add(item_ids: list[str], *, verify: bool = True) -> int:
             if client is not None:
                 try:
                     item = client.get_item(item_id)
-                except PluggyError as exc:
+                except ProviderError as exc:
                     ui.show_notice(Notice("error", f"✗ {item_id}: {exc}"))
                     failed += 1
                     continue
@@ -718,6 +794,10 @@ def _handle_items_remove(item_id: str) -> int:
     """
     with _open_store() as store:
         removed = store.remove_item(item_id)
+    if current().open_finance == "teller":
+        from llmopenfinance.teller import TellerTokenStore
+
+        removed = TellerTokenStore(current().teller_tokens_path).remove(item_id) or removed  # forget the secret too
     if removed:
         ui.show_notice(Notice("ok", t("cli.items.removed", item_id=item_id)))
     else:
@@ -738,6 +818,9 @@ def _connect_items(client: Any, *, sandbox: bool) -> list[str]:
     from llmopenfinance.connect import run_connect_flow, wait_for_item
 
     with _open_store() as store:
+        mismatch = source_mismatch(store)
+        if mismatch:
+            raise ValueError(mismatch)
 
         def _on_item(item_id: str) -> None:
             store.add_item(item_id)
@@ -755,6 +838,36 @@ def _connect_items(client: Any, *, sandbox: bool) -> list[str]:
         )
 
 
+def _connect_teller() -> list[str]:
+    """Run Teller Connect in the browser, saving each access token locally as soon as it arrives.
+
+    Returns:
+        list[str]: Enrollment ids created.
+    """
+    from llmopenfinance.connect import run_teller_connect_flow
+    from llmopenfinance.teller import TellerTokenStore
+
+    settings = current()
+    tokens = TellerTokenStore(settings.teller_tokens_path)
+    with _open_store() as store:
+        mismatch = source_mismatch(store)
+        if mismatch:
+            raise ValueError(mismatch)
+
+        def _on_item(enrollment_id: str) -> None:
+            store.add_item(enrollment_id)
+            ui.show_notice(Notice("ok", t("cli.connect.teller_received", item_id=enrollment_id)))
+
+        ui.show_notice(Notice("info", t("cli.connect.teller_opening")))
+        return run_teller_connect_flow(
+            settings.teller.application_id,
+            settings.teller.environment,
+            tokens.add,
+            _on_item,
+            on_url=lambda url: ui.show_notice(Notice("dim", t("cli.connect.browser_hint", url=url))),
+        )
+
+
 def _handle_connect(*, sandbox: bool = False, sync: bool = True) -> int:
     """Open the Pluggy Connect widget in the browser and register the created items.
 
@@ -765,17 +878,24 @@ def _handle_connect(*, sandbox: bool = False, sync: bool = True) -> int:
     Returns:
         int: Exit code.
     """
-    from llmopenfinance.pluggy import PluggyError
+    from llmopenfinance.providers import ProviderError
 
     if not has_pluggy_credentials():
-        missing = t("cli.connect.missing_credentials", id_var=ENV_PLUGGY_CLIENT_ID, secret_var=ENV_PLUGGY_CLIENT_SECRET)
-        ui.show_notice(Notice("error", missing))
+        ui.show_notice(Notice("error", missing_credentials_text("cli.connect.missing_credentials")))
         return 1
-    client = _pluggy_client()
     try:
-        received = _connect_items(client, sandbox=sandbox)
-    except PluggyError as exc:
-        ui.show_notice(Notice("error", t("cli.connect.pluggy_failed", error=exc)))
+        client = _pluggy_client()
+    except ValueError as exc:  # e.g. an unreadable Teller certificate
+        ui.show_notice(Notice("error", str(exc)))
+        return 1
+    try:
+        if current().open_finance == "teller":
+            received = _connect_teller()
+        else:
+            received = _connect_items(client, sandbox=sandbox or current().pluggy.sandbox)
+    except (ProviderError, ValueError) as exc:
+        key = "cli.connect.teller_failed" if current().open_finance == "teller" else "cli.connect.pluggy_failed"
+        ui.show_notice(Notice("error", t(key, error=exc)))
         return 1
     finally:
         client.close()
@@ -783,6 +903,135 @@ def _handle_connect(*, sandbox: bool = False, sync: bool = True) -> int:
         ui.show_notice(Notice("warn", t("cli.connect.none_created")))
         return 1
     return _run_sync() if sync else 0
+
+
+def _handle_config(*, path_only: bool, init: bool) -> int:
+    """Show (or create) the configuration file.
+
+    Args:
+        path_only: Print only the config file path.
+        init: Write a default ``./config.toml`` when none exists.
+
+    Returns:
+        int: Exit code.
+    """
+    settings = current()
+    target = settings.source or Path.cwd() / "config.toml"
+    if init and not target.exists():
+        target.write_text(default_config_text(), encoding="utf-8")
+        ui.show_notice(Notice("ok", t("cli.config.created", path=target)))
+        return 0
+    if path_only:
+        typer.echo(str(target))
+        return 0
+    if settings.source is None:
+        ui.show_notice(Notice("warn", t("cli.config.none", path=target)))
+    ui.show_notice(Notice("info", t("cli.config.source", path=settings.source or "-")))
+    teller = settings.teller
+    shown = {
+        "open_finance": settings.open_finance,
+        "language": settings.language,
+        "data_dir": settings.data_dir,
+        "db": settings.db_path,
+        "llm.provider": settings.llm.provider,
+        "llm.model": settings.llm.model or "-",
+        "llm.failover": settings.llm.failover,
+        "llm.switch_on_quota": settings.llm.switch_on_quota,
+        "web": f"{settings.web.host}:{settings.web.port} ({settings.web.threads} threads)",
+        "teller.environment": teller.environment,
+        "teller.application_id": teller.application_id or "-",
+        "credentials": t("cli.config.ok") if has_pluggy_credentials() else t("cli.config.missing"),
+    }
+    for key, value in shown.items():
+        ui.show_notice(Notice("info", f"{key:<24}{value}"))
+    return 0
+
+
+def _tool_specs() -> tuple[Any, ...]:
+    """Return the tool specs without a database (the registry only needs a connection when a tool runs).
+
+    Returns:
+        tuple[Any, ...]: ``ToolSpec`` objects, sorted by name.
+    """
+    import duckdb
+
+    from llmopenfinance.tools import ToolRegistry
+
+    with duckdb.connect(":memory:") as con:
+        return ToolRegistry(lambda: con).specs
+
+
+def _handle_describe() -> int:
+    """Print the application's capabilities as JSON (open finance sources, tools, commands, settings).
+
+    Returns:
+        int: Exit code (always 0).
+    """
+    import json
+
+    from llmopenfinance.constants import TELLER_ENVIRONMENTS
+
+    settings = current()
+    info = {
+        "name": "llmopenfinance",
+        "version": __version__,
+        "open_finance": {
+            "active": settings.open_finance,
+            "sources": {
+                "pluggy": {
+                    "market": "Brazil",
+                    "currency": "BRL",
+                    "env": [ENV_PLUGGY_CLIENT_ID, ENV_PLUGGY_CLIENT_SECRET],
+                },
+                "teller": {
+                    "market": "North America",
+                    "currency": "USD",
+                    "environments": list(TELLER_ENVIRONMENTS),
+                    "env": ["TELLER_APPLICATION_ID", "TELLER_ENVIRONMENT", "TELLER_CERT_PATH", "TELLER_KEY_PATH"],
+                },
+            },
+        },
+        "commands": sorted(c.name or getattr(c.callback, "__name__", "") for c in app.registered_commands)
+        + [f"items {n}" for n in ("add", "list", "remove")],
+        "chat_commands": ["/help", "/summary", "/sync", "/reset", "/history", "exit"],
+        "tools": [{"name": spec.name, "description": spec.description} for spec in _tool_specs()],
+        "config": {
+            "file": str(settings.source or ""),
+            "precedence": ["command-line option", "environment / .env", "config.toml", "built-in default"],
+            "database": str(settings.db_path),
+        },
+        "docs": ["README.md", "llms.txt", "llms-full.txt", "AGENTS.md", "docs/"],
+    }
+    typer.echo(json.dumps(info, indent=2, ensure_ascii=False))
+    return 0
+
+
+def _handle_models(name: str, *, as_json: bool) -> int:
+    """List the models each pyllmrouter provider offers.
+
+    Args:
+        name: One provider (empty = all).
+        as_json: Print JSON instead of lines.
+
+    Returns:
+        int: Exit code (1 when pyllmrouter cannot list).
+    """
+    import json
+
+    import pyllmrouter
+
+    try:
+        listing = pyllmrouter.list_models(name) if name else pyllmrouter.list_all_models()
+    except (AttributeError, pyllmrouter.LLMError) as exc:
+        ui.show_notice(Notice("error", t("cli.models.failed", error=exc)))
+        return 1
+    if as_json:
+        typer.echo(json.dumps(listing, default=lambda o: getattr(o, "__dict__", str(o)), ensure_ascii=False))
+        return 0
+    items = listing.items() if isinstance(listing, dict) else [(name or "models", listing)]
+    for provider, models in items:
+        ui.show_notice(Notice("info", f"{provider}: {models}"))
+    return 0
 
 
 # ---------------------------------------------------------------------------
@@ -801,9 +1050,9 @@ def chat(
 
 @app.command(help=t("cli.server.help"), rich_help_panel=t("cli.panel.chat"))
 def server(
-    host: Annotated[str, typer.Option("--host", help=t("cli.server.host"))] = DEFAULT_WEB_HOST,
-    port: Annotated[int, typer.Option("--port", min=1, max=65535, help=t("cli.server.port"))] = DEFAULT_WEB_PORT,
-    threads: Annotated[int, typer.Option("--threads", min=2, help=t("cli.server.threads"))] = DEFAULT_WEB_THREADS,
+    host: Annotated[str, typer.Option("--host", help=t("cli.server.host"))] = _SETTINGS.web.host,
+    port: Annotated[int, typer.Option("--port", min=1, max=65535, help=t("cli.server.port"))] = _SETTINGS.web.port,
+    threads: Annotated[int, typer.Option("--threads", min=2, help=t("cli.server.threads"))] = _SETTINGS.web.threads,
     browser: Annotated[bool, typer.Option("--browser/--no-browser", help=t("cli.server.browser"))] = True,
     sync: Annotated[bool, typer.Option("--sync/--no-sync", help=t("cli.server.sync"))] = True,
     sql: Annotated[bool | None, typer.Option("--sql/--no-sql", help=t("cli.server.sql"))] = None,
@@ -863,6 +1112,30 @@ def items_list() -> None:
 def items_remove(item_id: Annotated[str, typer.Argument(help=t("cli.items.remove.id"))]) -> None:
     """Remove a connection and its local data."""
     raise typer.Exit(code=_handle_items_remove(item_id))
+
+
+@app.command("config", help=t("cli.config.help"), rich_help_panel=t("cli.panel.data"))
+def config_cmd(
+    path_only: Annotated[bool, typer.Option("--path", help=t("cli.config.path"))] = False,
+    init: Annotated[bool, typer.Option("--init", help=t("cli.config.init"))] = False,
+) -> None:
+    """Show the active configuration (or create a default ``config.toml``)."""
+    raise typer.Exit(code=_handle_config(path_only=path_only, init=init))
+
+
+@app.command("models", help=t("cli.models.help"), rich_help_panel=t("cli.panel.chat"))
+def models_cmd(
+    name: Annotated[str, typer.Argument(help=t("cli.models.provider"))] = "",
+    as_json: Annotated[bool, typer.Option("--json", help=t("cli.models.json"))] = False,
+) -> None:
+    """List the models each LLM provider offers (no tokens are spent)."""
+    raise typer.Exit(code=_handle_models(name, as_json=as_json))
+
+
+@app.command("describe", help=t("cli.describe.help"), rich_help_panel=t("cli.panel.data"))
+def describe_cmd() -> None:
+    """Print a machine-readable description of the application (JSON) for tools and AI agents."""
+    raise typer.Exit(code=_handle_describe())
 
 
 @app.command("ver", help=t("cli.ver.help"))

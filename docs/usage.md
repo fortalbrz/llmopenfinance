@@ -8,14 +8,22 @@ These go **before** the command, for example `llmopenfinance --provider ollama c
 |---|---|---|---|
 | `--provider`, `-p` | `LLMOPENFINANCE_PROVIDER` | `auto` | A [pyllmrouter provider](#llm-providers) (`anthropic`, `claude-agent-login`, `gemini`, `codex`, `ollama`, ...) or `auto` |
 | `--model`, `-m` | — | the provider's default | Model id for the chosen provider |
+| `--open-finance` | `LLMOPENFINANCE_OPEN_FINANCE` | `pluggy` (from `config.toml`) | Open Finance source: `pluggy` (Brazil) or `teller` (North America) |
 | `--db` | `LLMOPENFINANCE_DB` | `~/.llmopenfinance/finance.duckdb` | Local DuckDB file |
 | `--verbose`, `-v` | — | off | INFO logs |
 | `--version` | — | — | Print the version |
+
+## Configuration files
+
+Secrets live in `.env`, everything else in `config.toml`; the precedence is option > environment > `config.toml` >
+default. See [configuration.md](configuration.md). `llmopenfinance config` shows the active values (`--path`, `--init`).
 
 ## Environment variables
 
 | Variable | Used for |
 |---|---|
+| `LLMOPENFINANCE_OPEN_FINANCE`, `LLMOPENFINANCE_HOME`, `LLMOPENFINANCE_CONFIG`, `LLMOPENFINANCE_LOAD_ENV` | Open Finance source, data directory, config file, `0` = do not load `.env`. See [configuration.md](configuration.md) |
+| `TELLER_APPLICATION_ID`, `TELLER_ENVIRONMENT`, `TELLER_CERT_PATH`, `TELLER_KEY_PATH` | Teller application id, environment (`sandbox` / `development` / `production`) and mTLS certificate + key. See [teller-setup.md](teller-setup.md) |
 | `PLUGGY_USERNAME` | Pluggy application **clientId** |
 | `PLUGGY_PASSWORD` | Pluggy application **clientSecret** |
 | `PLUGGY_ITEM_IDS` | Optional comma-separated item ids, registered automatically |
@@ -24,8 +32,8 @@ These go **before** the command, for example `llmopenfinance --provider ollama c
 | `LLMOPENFINANCE_LANG` | Language of the whole application: `pt-BR` (default) or `en`. See [Language](#language) |
 | `NO_COLOR` | Any non-empty value turns off colours, panels and tables, even on a terminal. See [Look and feel](#look-and-feel) |
 
-`llmopenfinance --help` lists the commands in three groups (Chat: `chat`, `server`, `ask`; Data: `sync`, `status`; Connections: `connect`,
-`items`) and ends with a list of the main variables: `LLMOPENFINANCE_PROVIDER`, `LLMOPENFINANCE_DB`,
+`llmopenfinance --help` lists the commands in three groups (Chat: `chat`, `server`, `ask`, `models`; Data: `sync`, `status`,
+`config`, `describe`; Connections: `connect`, `items`) and ends with a list of the main variables: `LLMOPENFINANCE_PROVIDER`, `LLMOPENFINANCE_DB`,
 `LLMOPENFINANCE_LANG`, `PLUGGY_USERNAME`, `PLUGGY_PASSWORD` and `PLUGGY_ITEM_IDS`.
 
 ## Look and feel
@@ -54,13 +62,15 @@ The terminal front end is styled with [Rich](https://rich.readthedocs.io), but o
 
 ## Language
 
-`LLMOPENFINANCE_LANG` picks the language of the command help, every message, the chat commands' output, the
+`LLMOPENFINANCE_LANG` (or `language` in `config.toml`; Teller defaults to `en`) picks the language of the command help, every message, the chat commands' output, the
 system prompt (so the model answers in that language) and the tool descriptions. There is no `--lang` option.
 
 | Value | Language | Money | Dates |
 |---|---|---|---|
-| unset, empty, `pt`, `pt-BR`, `pt_br` | Brazilian Portuguese (default) | `R$ 1.234,56` | `DD/MM/AAAA` |
-| `en`, `en-US`, `en_GB` | English | `R$ 1,234.56` | `YYYY-MM-DD` |
+| unset, empty, `pt`, `pt-BR`, `pt_br` | Brazilian Portuguese (default) | `1.234,56` | `DD/MM/AAAA` |
+| `en`, `en-US`, `en_GB` | English | `1,234.56` | `YYYY-MM-DD` |
+
+The currency symbol follows the Open Finance source, not the language: `R$` (BRL) for Pluggy, `$` (USD) for Teller.
 
 - Case and surrounding spaces are ignored, and `_` counts as `-`. Only the first part (`pt` or `en`) matters.
 - Any other value is an error: `llmopenfinance` prints a one-line message that names the supported values on stderr and exits
@@ -204,7 +214,9 @@ terminal the counts and the connections are tables; piped, they are plain lines 
 llmopenfinance connect [--sandbox] [--sync/--no-sync]
 ```
 
-Opens the Pluggy Connect widget on a loopback page. See [pluggy-setup.md](pluggy-setup.md).
+Opens the Pluggy Connect widget (or **Teller Connect**, when `open_finance = "teller"`) on a loopback page. For Teller
+the access token of each bank is saved to `<data_dir>/teller_tokens.json`; `--sandbox` applies to Pluggy only. See
+[pluggy-setup.md](pluggy-setup.md) and [teller-setup.md](teller-setup.md).
 
 ### `items`
 
@@ -214,8 +226,16 @@ llmopenfinance items list
 llmopenfinance items remove <id>
 ```
 
-`add` validates each id with Pluggy when the credentials are available. `remove` also deletes that item's local data.
+`add` validates each id with Pluggy when the credentials are available (it is refused for Teller: use `connect`). `remove` also deletes that item's local data.
 `list` prints a table on a terminal and one plain line per connection otherwise.
+
+### `config`, `models`, `describe`
+
+```text
+llmopenfinance config [--path] [--init]       # active configuration; --init writes ./config.toml with the defaults
+llmopenfinance models [PROVIDER] [--json]     # models each LLM provider offers (no tokens spent)
+llmopenfinance describe                       # machine-readable JSON: sources, commands, tools, config
+```
 
 ## LLM providers
 

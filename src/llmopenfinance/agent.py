@@ -14,7 +14,7 @@ from contextlib import closing
 from dataclasses import dataclass
 from datetime import date
 
-from llmopenfinance.analytics import today_brt
+from llmopenfinance.analytics import currency_symbol, home_currency, money, today_brt
 from llmopenfinance.chat import (
     TOOL_CLOSE,
     TOOL_OPEN,
@@ -40,7 +40,10 @@ def system_prompt() -> str:
     Returns:
         str: The instruction text in the process language.
     """
-    return t("prompt.system")
+    symbol = currency_symbol()
+    sample = money(1234.56)
+    provider = "Teller" if home_currency() == "USD" else "Pluggy"
+    return t("prompt.system", money_example=sample, currency=symbol, provider=provider)
 
 
 def build_system_prompt(snapshot: str, today: date | None = None, tools: Sequence[ToolSpec] = ()) -> str:

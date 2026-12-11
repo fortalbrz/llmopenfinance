@@ -14,8 +14,16 @@ from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 
 from llmopenfinance.chat import LLMError, is_local, model_label, provider_name
-from llmopenfinance.constants import ENV_PLUGGY_CLIENT_ID, ENV_PLUGGY_CLIENT_SECRET
+from llmopenfinance.constants import (
+    ENV_PLUGGY_CLIENT_ID,
+    ENV_PLUGGY_CLIENT_SECRET,
+    ENV_TELLER_APPLICATION_ID,
+    ENV_TELLER_CERT_PATH,
+    ENV_TELLER_KEY_PATH,
+)
 from llmopenfinance.i18n import t
+from llmopenfinance.providers import has_credentials
+from llmopenfinance.settings import current
 
 if TYPE_CHECKING:
     from llmopenfinance.sync import ItemResult
@@ -28,9 +36,12 @@ __all__ = [
     "Notice",
     "build_assistant",
     "has_pluggy_credentials",
+    "missing_credentials_text",
     "parse_command",
+    "provider_text",
     "run_command",
     "run_sync",
+    "source_mismatch",
 ]
 
 
@@ -87,12 +98,69 @@ class AssistantBuild:
 
 
 def has_pluggy_credentials() -> bool:
-    """Tell whether both Pluggy credentials are set in the environment.
+    """Tell whether the selected Open Finance provider (Pluggy or Teller) has its credentials.
+
+    The name is historical: it checks the provider chosen by ``open_finance`` in ``config.toml``.
 
     Returns:
-        bool: ``True`` when the client id and secret are both non-empty.
+        bool: Pluggy: client id and secret set. Teller: application id (and the certificate outside sandbox).
     """
-    return bool(os.environ.get(ENV_PLUGGY_CLIENT_ID) and os.environ.get(ENV_PLUGGY_CLIENT_SECRET))
+    return has_credentials(current(), os.environ)
+
+
+def source_mismatch(store: Any) -> str | None:
+    """Guard one database against two Open Finance sources (BRL and USD must never be mixed).
+
+    The source is remembered in the store's ``meta`` table on first use. A database that already has items but no
+    record predates Teller, so it belongs to Pluggy.
+
+    Args:
+        store: A read-write ``FinanceStore``.
+
+    Returns:
+        str | None: An error message when the store belongs to the other source; ``None`` when it is fine (the source
+        is then recorded).
+    """
+    source = current().open_finance
+    stored = store.get_meta("open_finance") or ("pluggy" if store.list_items() else None)
+    if stored is not None and stored != source:
+        return t("cli.error.source_mismatch", path=store.path, stored=stored, source=source)
+    if store.get_meta("open_finance") is None:
+        store.set_meta("open_finance", source)
+    return None
+
+
+def provider_text(key: str, **values: object) -> str:
+    """Render a message that has a Teller variant (``<key>_teller``); Pluggy keeps the original key.
+
+    Args:
+        key: Message key of the Pluggy text.
+        **values: Placeholder values.
+
+    Returns:
+        str: The localised message for the selected Open Finance provider.
+    """
+    return t(f"{key}_teller" if current().open_finance == "teller" else key, **values)
+
+
+def missing_credentials_text(key: str) -> str:
+    """Render a "credentials missing" message for the selected provider.
+
+    Args:
+        key: Message key of the Pluggy variant (``cli.sync.no_credentials`` or ``cli.connect.missing_credentials``);
+            the Teller variant is ``<key>_teller``.
+
+    Returns:
+        str: The localised message naming the variables to set.
+    """
+    if current().open_finance == "teller":
+        return t(
+            f"{key}_teller",
+            app_var=ENV_TELLER_APPLICATION_ID,
+            cert_var=ENV_TELLER_CERT_PATH,
+            key_var=ENV_TELLER_KEY_PATH,
+        )
+    return t(key, id_var=ENV_PLUGGY_CLIENT_ID, secret_var=ENV_PLUGGY_CLIENT_SECRET)
 
 
 class ChatSession:
@@ -296,7 +364,8 @@ def run_sync(
     """Synchronize every registered item into the local store.
 
     Args:
-        factories: Resource factories (``open_store`` and ``pluggy_client`` are used).
+        factories: Resource factories (``open_store`` and ``pluggy_client``, which builds the selected provider's
+            client, are used).
         force: Re-download unchanged items.
         notify: Receives each message for the user, in order.
         on_item: Receives each item's result as soon as it is synced.
@@ -304,16 +373,11 @@ def run_sync(
     Returns:
         int: Exit code (0 when at least one item synced or nothing to do).
     """
-    from llmopenfinance.pluggy import PluggyError
+    from llmopenfinance.providers import ProviderError
     from llmopenfinance.sync import sync_all
 
     if not has_pluggy_credentials():
-        notify(
-            Notice(
-                "error",
-                t("cli.sync.no_credentials", id_var=ENV_PLUGGY_CLIENT_ID, secret_var=ENV_PLUGGY_CLIENT_SECRET),
-            )
-        )
+        notify(Notice("error", missing_credentials_text("cli.sync.no_credentials")))
         return 1
     import duckdb
 
@@ -323,16 +387,20 @@ def run_sync(
         notify(Notice("warn", t("cli.sync.db_locked", error=exc)))
         return 1
     with store:
+        mismatch = source_mismatch(store)
+        if mismatch:
+            notify(Notice("error", mismatch))
+            return 1
         if not store.list_items():
             notify(Notice("info", t("cli.sync.no_items")))
             return 0
         try:
             client = factories.pluggy_client()
             client.authenticate()
-        except (PluggyError, ValueError) as exc:
-            notify(Notice("error", t("cli.sync.auth_failed", error=exc)))
+        except (ProviderError, ValueError) as exc:
+            notify(Notice("error", provider_text("cli.sync.auth_failed", error=exc)))
             return 1
-        notify(Notice("info", t("cli.sync.start")))
+        notify(Notice("info", provider_text("cli.sync.start")))
         try:
             report = sync_all(client, store, force=force, on_item=on_item)
         finally:

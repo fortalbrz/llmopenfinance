@@ -4,13 +4,13 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "llmopenfinance"
-version = "0.1.1"
-description = "Console chat with an LLM financial assistant over your Open Finance (Pluggy) data"
+version = "0.1.2"
+description = "Console and web chat with an LLM financial assistant over your Open Finance data (Pluggy for Brazil, Teller for North America)"
 readme = "README.md"
 requires-python = ">=3.12"
 authors = [{ name = "Jorge Albuquerque" }]
 license = { text = "MIT" }
-keywords = ["open finance", "pluggy", "llm", "pyllmrouter", "ollama", "claude", "duckdb", "personal finance"]
+keywords = ["open finance", "pluggy", "teller", "llm", "pyllmrouter", "ollama", "claude", "duckdb", "personal finance"]
 classifiers = [
     "Development Status :: 3 - Alpha",
     "Environment :: Console",
@@ -20,7 +20,7 @@ classifiers = [
 dependencies = [
     "duckdb>=2.0.1",
     "httpx>=0.28.1",
-    "pyllmrouter[all]>=0.4.2",
+    "pyllmrouter[claude-agent,anthropic,gemini,ollama,codex]>=0.4.7",
     "rich>=15.0.0",
     "typer>=0.29.2",
 ]

@@ -1,0 +1,28 @@
+# Copy to ./config.toml (git-ignored) or ~/.llmopenfinance/config.toml. NO secrets here: they are environment
+# variables / .env (see .env.example). Run `llmopenfinance config` to see what is active, `config --init` to create one.
+# Precedence: command-line option > environment variable > this file > built-in default.
+open_finance = "pluggy"          # "pluggy" (Brazil) or "teller" (North America)
+language = "pt-BR"               # "pt-BR" or "en"
+# data_dir = "~/.llmopenfinance" # database and Teller tokens
+# db = ""                        # DuckDB file (default: <data_dir>/finance.duckdb)
+
+[llm]
+provider = "auto"                # pyllmrouter provider name or alias; "auto" = detect
+model = ""                       # "" = the provider's default
+failover = true                  # automatic selection fails over to the next provider
+switch_on_quota = false          # move the conversation when credits / quota run out (the next provider bills you)
+
+[web]
+host = "127.0.0.1"
+port = 8000
+threads = 4
+
+[pluggy]
+item_ids = []                    # Pluggy item ids to register at start-up
+sandbox = false
+
+[teller]
+# application_id = "app_xxxxxxxx"
+environment = "sandbox"          # sandbox | development | production (the last two need the mTLS certificate)
+# cert_path = "~/.teller/certificate.pem"
+# key_path = "~/.teller/private_key.pem"

@@ -1,3 +1,5 @@
-"""llmopenfinance — console chat with an LLM financial assistant over Open Finance (Pluggy) data."""
+"""llmopenfinance — console chat with an LLM financial assistant over Open Finance (Pluggy, Teller) data."""
 
-__version__ = "0.1.0"
+from llmopenfinance._version import __version__
+
+__all__ = ["__version__"]

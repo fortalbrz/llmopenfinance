@@ -1,0 +1,56 @@
+# llmopenfinance
+
+> Python CLI + local web chat (`llmopenfinance`) with an LLM financial assistant over your own Open Finance data. Bank data is synced into a local DuckDB file from **Pluggy** (Open Finance Brasil, BRL) or **Teller** (North America, USD, real banks over mTLS); the LLM comes from any provider of the `pyllmrouter` package (Claude, Gemini, Codex, Antigravity, Ollama, llama.cpp) and only ever calls deterministic, read-only SQL tools, so every number it states comes from SQL. Answers in pt-BR or English.
+
+Install: `uv sync` (Python >= 3.12; optional extra `web` = Flask + Waitress for `llmopenfinance server`). `uv` only, never bare `pip`.
+
+Open Finance sources (`open_finance` in `config.toml`, option `--open-finance`): `pluggy` (default; env `PLUGGY_USERNAME` / `PLUGGY_PASSWORD` = clientId / clientSecret) and `teller` (env `TELLER_APPLICATION_ID`; outside `sandbox` also `TELLER_CERT_PATH` + `TELLER_KEY_PATH`, the mTLS certificate; `TELLER_ENVIRONMENT` = sandbox | development | production). Teller offers accounts, balances and transactions only; its JSON is converted to the Pluggy shape in `teller.py` so the store, analytics and tools are shared.
+
+Configuration: secrets in `.env`, everything else in `config.toml`; precedence command-line option > environment variable > `config.toml` > built-in default. `.env` is loaded at start-up and never overrides a set variable (`LLMOPENFINANCE_LOAD_ENV=0` disables); unknown `config.toml` keys are an error (exit 2). Templates: `.env.example`, `config.example.toml`. `llmopenfinance config [--path] [--init]` shows or creates it.
+
+LLM layer: `pyllmrouter >= 0.4.7`. `[llm]` keys: `provider` (name/alias/`auto`), `model`, `failover` (auto-selection fails over before the first chunk), `switch_on_quota` (continue the conversation on the next provider when credits run out). Web search and image generation are never enabled (`create_llm` passes `web_search=False`). `llmopenfinance models [PROVIDER] [--json]` lists models.
+
+Commands: `llmopenfinance` / `chat`, `server`, `ask "question"`, `sync [--force]`, `status`, `connect [--sandbox]`, `items add|list|remove`, `config`, `models`, `describe` (JSON for agents), `ver`. Global options: `--provider/-p`, `--model/-m`, `--open-finance`, `--db`, `-v`, `--version`. Chat commands: `/help /summary /sync /reset /history exit` (pt-BR aliases `/ajuda /resumo /historico sair` work too).
+
+Tools the model may call (text protocol `<fn_call>`/`<fn_result>`, not native tool calling): `cashflow_summary`, `credit_card_bills`, `detect_subscriptions`, `get_accounts`, `get_investments`, `get_loans`, `query_transactions`, `spending_by_category`, `top_merchants`, and the guarded `run_sql` (SELECT only, sandboxed read-only DuckDB; on by default for remote providers, off for local ones).
+
+Privacy: a local provider (`ollama`, `llamacpp`) keeps everything on the machine apart from the Pluggy/Teller sync. Remote providers receive the aggregate snapshot and capped (100-row) tool results. Teller access tokens live in `<data_dir>/teller_tokens.json` (owner-only) and are never logged.
+
+## Docs
+
+- [README](README.md): overview, quick start, Pluggy and Teller setup summaries, configuration, LLM providers, commands, language, web chat, privacy ([pt-BR](README.pt-BR.md))
+- [Full machine-oriented reference](llms-full.txt): sources, config keys, schema, tools, commands, errors, conventions in one file
+- [Usage reference](docs/usage.md): every command, option, env var, chat command and the web chat
+- [Configuration](docs/configuration.md): `.env` + `config.toml`, precedence, setting-to-variable map, pyllmrouter failover / quota switching
+- [Pluggy setup](docs/pluggy-setup.md): Brazil (Meu Pluggy, clientId / clientSecret, connecting banks)
+- [Teller setup](docs/teller-setup.md): USA (application, mTLS certificate, Teller Connect, token store, data mapping, sign convention)
+- [Architecture](docs/architecture.md): modules, data flow, text tool protocol, safety of `run_sql`, error handling
+- [Development](docs/development.md): checks, live smoke tests, adding a tool
+- [Agent / contributor rules](AGENTS.md): operating model (non-stop batch), verified API facts, testing and git rules
+- [Environment template](.env.example) and [config template](config.example.toml)
+
+## Design history (advanced features, "superpowers")
+
+- [CLI UI, web chat, i18n: design](docs/superpowers/specs/2026-11-22-cli-ui-web-chat-i18n-design.md) and [plan](docs/superpowers/plans/2026-11-22-cli-ui-web-chat-i18n.md)
+- [Teller, `.env` + `config.toml`, pyllmrouter upgrade: design](docs/superpowers/specs/2026-12-11-teller-config-env-design.md) and [plan](docs/superpowers/plans/2026-12-11-teller-config-env.md)
+
+## Code
+
+- [src/llmopenfinance/__main__.py](src/llmopenfinance/__main__.py): Typer CLI; `_bootstrap` loads `.env` + `config.toml` before the app is built
+- [src/llmopenfinance/settings.py](src/llmopenfinance/settings.py): `load_dotenv`, `load_settings`, frozen `Settings`, `current()`, `default_config_text()`
+- [src/llmopenfinance/providers.py](src/llmopenfinance/providers.py): `OpenFinanceClient` protocol, `ProviderError`, `UnsupportedProductError`, `make_client`, `has_credentials`
+- [src/llmopenfinance/pluggy.py](src/llmopenfinance/pluggy.py): Pluggy HTTP client (API-key cache, retries, `/v2/transactions` cursor)
+- [src/llmopenfinance/teller.py](src/llmopenfinance/teller.py): Teller client (mTLS, token per enrollment), `TellerTokenStore`, Teller -> Pluggy-shape normalisers
+- [src/llmopenfinance/connect.py](src/llmopenfinance/connect.py): Pluggy Connect and Teller Connect on a loopback page
+- [src/llmopenfinance/sync.py](src/llmopenfinance/sync.py): resilient per-item sync, immutable `SyncReport`
+- [src/llmopenfinance/store.py](src/llmopenfinance/store.py): DuckDB schema, row mappers, sandboxed read-only connection
+- [src/llmopenfinance/categorize.py](src/llmopenfinance/categorize.py): local pt-BR categories, keyword rules, sign / kind classification
+- [src/llmopenfinance/analytics.py](src/llmopenfinance/analytics.py): SQL analytics, `money()` / `set_home_currency()`, snapshot
+- [src/llmopenfinance/tools.py](src/llmopenfinance/tools.py), [agent.py](src/llmopenfinance/agent.py), [chat.py](src/llmopenfinance/chat.py): tools, tool loop, pyllmrouter integration
+- [src/llmopenfinance/session.py](src/llmopenfinance/session.py), [ui.py](src/llmopenfinance/ui.py), [web.py](src/llmopenfinance/web.py): front-end core, terminal UI, web chat
+- [src/llmopenfinance/i18n.py](src/llmopenfinance/i18n.py), [messages_pt.py](src/llmopenfinance/messages_pt.py), [messages_en.py](src/llmopenfinance/messages_en.py): language and message catalogs
+
+## Optional
+
+- [Tests](tests/): offline (`httpx.MockTransport`, scripted pyllmrouter chat, synthetic data); coverage gate 90 %; hermetic configuration in `tests/conftest.py`
+- CI fix order: `uv run ruff format .` -> `uv run ruff check . --fix` -> `uv run pyrefly check` -> `uv run pytest -x`

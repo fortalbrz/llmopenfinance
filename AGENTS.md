@@ -44,6 +44,17 @@ Use **`uv` only**: `uv add pkg`, `uv add --dev pkg`, `uv run tool`. Commit `uv.l
 
 ## 5. External APIs (verified facts; re-verify before changing)
 
+**Teller** (North America; https://teller.io/docs/api)
+
+- Auth is HTTP Basic with the **access token as the username**; outside `sandbox` every request also needs the mTLS
+  client certificate (`httpx.Client(cert=(cert, key))`). One token per enrollment; **there is no endpoint to list
+  tokens or enrollments**, so `TellerTokenStore` (`teller_tokens.json`, owner-only) is the only record. Never log tokens.
+- Transactions page backwards with `count` + `from_id`; `amount` is a signed string. The credit-card sign convention is
+  an assumption verified only against documentation and mocks (see `docs/teller-setup.md`).
+- Teller has no bills, investments, loans or category tree: those raise `UnsupportedProductError`, which the sync
+  skips silently. `TellerClient` returns **Pluggy-shaped dicts** so the store and analytics never branch on the provider.
+- 401/403 on one enrollment fails that item only (`ItemResult(ok=False)`); the sync continues.
+
 **Pluggy**
 
 - Use `/v2/transactions` (cursor). The legacy `/transactions` returns 410 for new apps.
@@ -59,17 +70,29 @@ Use **`uv` only**: `uv add pkg`, `uv add --dev pkg`, `uv run tool`. Commit `uv.l
   `FinanceAssistant` owns the loop. Do not rename the tags to `<tool_call>`: Ollama's server-side parser for Qwen
   models intercepts it and fails with HTTP 500.
 - An explicit provider is never probed or replaced; `auto` (or none) defers to pyllmrouter's detection.
+- `create_llm` always passes `web_search=False` (privacy) and maps `auto` to `None` so `LLMROUTER_PROVIDER` is honoured.
+  A failover router ignores `model`, so an explicit `--model` resolves one provider with `detect_provider()` first.
 - Every failure is a `pyllmrouter.LLMError`. The system message is the first history entry, and pyllmrouter rolls back its
   own failed turns; `FinanceAssistant` rolls back the tool rounds on top.
 - Send no `temperature` of your own beyond `LLM_TEMPERATURE`; pyllmrouter drops it where the backend rejects it.
 - pyllmrouter cannot pass `think` or `num_ctx` to Ollama. Set `OLLAMA_CONTEXT_LENGTH` on the Ollama server when the
   prompt (system text, tool catalogue, snapshot and tool rows, several thousand tokens) does not fit its default context.
 
+## 5b. Configuration
+
+- Secrets in `.env`, everything else in `config.toml`; precedence option > environment > config > default
+  (`settings.py`, documented in `docs/configuration.md`). Unknown config keys are an error: add a key to the
+  dataclasses and `default_config_text()` together, and to `config.example.toml` and the docs.
+- Read configuration through `settings.current()`; never `os.environ` directly, except for secrets in the clients.
+- Currency and time zone come from the provider (`analytics.set_home_currency`): never hard-code `R$`.
+
 ## 6. Testing
 
 - Run `uv run pytest`. Coverage must stay at or above 90%.
+- `tests/conftest.py` makes configuration hermetic (`LLMOPENFINANCE_LOAD_ENV=0`, empty config file, `LLMROUTER_*`
+  variables removed, provider state reset). Keep new tests independent of the developer's `.env` and shell.
 - Tests never hit the network:
-  - use `httpx.MockTransport` for Pluggy;
+  - use `httpx.MockTransport` for Pluggy and Teller;
   - use `tests/fakes.py::ScriptedChat` (a real pyllmrouter `BaseChat` with a scripted backend) for the LLM;
   - use the synthetic dataset in `tests/conftest.py`.
 - Every bug fix needs a regression test, for example the "aggregates only" rule in the system prompt.

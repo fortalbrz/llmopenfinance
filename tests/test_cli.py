@@ -56,8 +56,16 @@ def seed(env):
 
 
 def test_version():
-    assert "llmopenfinance 0.1.0" in runner.invoke(cli.app, ["--version"]).output
-    assert "llmopenfinance 0.1.0" in runner.invoke(cli.app, ["ver"]).output
+    assert f"llmopenfinance {__version__}" in runner.invoke(cli.app, ["--version"]).output
+    assert f"llmopenfinance {__version__}" in runner.invoke(cli.app, ["ver"]).output
+
+
+def test_version_is_read_from_pyproject():
+    import tomllib
+    from pathlib import Path
+
+    declared = tomllib.loads(Path("pyproject.toml").read_text(encoding="utf-8"))["project"]["version"]
+    assert __version__ == declared
 
 
 def test_items_add_list_remove_without_verify(env):
@@ -718,7 +726,7 @@ def test_invalid_language_exits_cleanly(language):
 def test_valid_or_blank_language_runs(language):
     result = _cli_subprocess(language, "ver")
     assert result.returncode == 0, result.stderr
-    assert result.stdout.strip() == "llmopenfinance 0.1.0"
+    assert result.stdout.strip() == f"llmopenfinance {__version__}"
     assert "Traceback" not in result.stderr
 
 

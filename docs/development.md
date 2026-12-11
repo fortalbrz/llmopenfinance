@@ -40,6 +40,14 @@ uv run llmopenfinance --db sandbox.duckdb connect --sandbox   # choose "Pluggy B
 Sandbox items include a checking account (17 transactions, recurring bills) and a credit card (subscriptions and
 installments). They don't count toward item limits and are deleted after 30 days without updates.
 
+## Teller (mocked only)
+
+There is no free live test for Teller: the client is tested against `httpx.MockTransport` (`tests/test_teller.py`) and
+the Connect flow against a real loopback server (`tests/test_teller_connect.py`). To try it for real, use Teller's
+`sandbox` environment (application id only, no certificate) and `llmopenfinance connect`, then check that card spending
+shows up as spending (the credit-card sign mapping is the one assumption, see
+[teller-setup.md](teller-setup.md#how-teller-data-is-mapped)).
+
 ## Adding a tool
 
 1. Write a pure query function in `analytics.py` that takes a DuckDB connection and returns JSON-able data.

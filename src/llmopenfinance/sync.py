@@ -1,4 +1,4 @@
-"""Synchronize Pluggy data into the local DuckDB store.
+"""Synchronize Open Finance data (Pluggy or Teller) into the local DuckDB store.
 
 Non-stop batch semantics: one failing item (expired consent, 404, rate limit…) or one failing
 product (loans not supported by the connector…) is logged and reported, never aborts the sync.
@@ -19,7 +19,7 @@ from datetime import UTC, datetime, timedelta
 from typing import Any
 
 from llmopenfinance.i18n import format_date, t
-from llmopenfinance.pluggy import PluggyClient, PluggyError
+from llmopenfinance.providers import OpenFinanceClient, ProviderError, UnsupportedProductError
 from llmopenfinance.store import FinanceStore, parse_timestamp, transaction_row
 
 logger = logging.getLogger(__name__)
@@ -116,7 +116,7 @@ def _is_transient(exc: Exception) -> bool:
     Returns:
         bool: ``False`` only for definitive API answers such as 403/404 (product not offered).
     """
-    if not isinstance(exc, PluggyError):
+    if not isinstance(exc, ProviderError):
         return True
     return exc.status_code in {0, 408, 429} or exc.status_code >= 500
 
@@ -135,7 +135,9 @@ def _try(label: str, func: Callable[[], int], warnings: list[str], transient: li
     """
     try:
         return func()
-    except PluggyError as exc:
+    except UnsupportedProductError:
+        logger.debug("%s is not offered by this provider", label)
+    except ProviderError as exc:
         logger.warning("%s unavailable: %s", label, exc)
         warnings.append(t("sync.warning.unavailable", label=label, status=exc.status_code, code=exc.code or "").strip())
         if _is_transient(exc):
@@ -148,7 +150,7 @@ def _try(label: str, func: Callable[[], int], warnings: list[str], transient: li
 
 
 def _sync_accounts(
-    client: PluggyClient,
+    client: OpenFinanceClient,
     store: FinanceStore,
     item_id: str,
     counts: dict[str, int],
@@ -186,7 +188,7 @@ def _sync_accounts(
             )
 
 
-def sync_item(client: PluggyClient, store: FinanceStore, item_id: str, *, force: bool = False) -> ItemResult:
+def sync_item(client: OpenFinanceClient, store: FinanceStore, item_id: str, *, force: bool = False) -> ItemResult:
     """Synchronize one item. Never raises: failures are returned in the result.
 
     Args:
@@ -241,7 +243,7 @@ def sync_item(client: PluggyClient, store: FinanceStore, item_id: str, *, force:
     return ItemResult(item_id, ok=True, counts=counts, warnings=tuple(warnings))
 
 
-def sync_categories(client: PluggyClient, store: FinanceStore) -> int:
+def sync_categories(client: OpenFinanceClient, store: FinanceStore) -> int:
     """Cache Pluggy's category tree (optional; free plans may not expose it).
 
     Args:
@@ -259,7 +261,7 @@ def sync_categories(client: PluggyClient, store: FinanceStore) -> int:
 
 
 def sync_all(
-    client: PluggyClient,
+    client: OpenFinanceClient,
     store: FinanceStore,
     *,
     force: bool = False,

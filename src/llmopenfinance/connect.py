@@ -1,4 +1,4 @@
-"""Connect bank accounts from the terminal with the Pluggy Connect widget on a loopback page.
+"""Connect bank accounts from the terminal with the Pluggy or Teller Connect widget on a loopback page.
 
 The CLI plays the role of the "backend" from Pluggy's samples: it creates a connect token,
 serves a tiny HTML page on ``http://127.0.0.1:<random port>/<nonce>`` that loads the Connect
@@ -27,7 +27,7 @@ from dataclasses import dataclass, field
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import Any
 
-from llmopenfinance.constants import MEU_PLUGGY_CONNECTOR_ID, PLUGGY_CONNECT_JS
+from llmopenfinance.constants import MEU_PLUGGY_CONNECTOR_ID, PLUGGY_CONNECT_JS, TELLER_CONNECT_JS
 from llmopenfinance.i18n import get_language, t
 from llmopenfinance.pluggy import PluggyClient
 
@@ -61,6 +61,42 @@ connect.init();
 """
 
 
+TELLER_PAGE_TEMPLATE = """<!doctype html>
+<html lang="{lang}"><head><meta charset="utf-8"><title>{title}</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<style>body{{font-family:system-ui,sans-serif;max-width:40rem;margin:3rem auto;padding:0 1rem;line-height:1.5}}</style>
+<script src="{script_url}"></script></head>
+<body><h1>{heading}</h1>
+<p id="status">{opening}</p>
+<button id="open" type="button">{heading}</button>
+<script>
+const base = {base_path};
+const status = (t) => {{ document.getElementById('status').textContent = t; }};
+const done = () => fetch(base + '/done', {{method: 'POST'}}).finally(() => status({done_text}));
+const connect = TellerConnect.setup({options});
+document.getElementById('open').addEventListener('click', () => connect.open());
+</script></body></html>
+"""
+
+
+def _json_js(value: Any) -> str:
+    """Serialise ``value`` as JSON that is safe inside an inline ``<script>`` element.
+
+    ``<``, ``>``, ``&`` and the JS line separators are written as ``\\uXXXX`` escapes, so no value (for example a
+    ``teller.application_id`` read from an untrusted ``config.toml``) can close the script or open a comment.
+
+    Args:
+        value: JSON-serialisable value.
+
+    Returns:
+        str: The JSON text.
+    """
+    text = json.dumps(value)
+    for char in "<>&\u2028\u2029":
+        text = text.replace(char, f"\\u{ord(char):04x}")
+    return text
+
+
 def _js_string(text: str) -> str:
     """Render ``text`` as a single-quoted JavaScript string literal for the inline page script.
 
@@ -74,7 +110,7 @@ def _js_string(text: str) -> str:
         str: The quoted literal, including the surrounding single quotes.
     """
     body = json.dumps(text, ensure_ascii=False)[1:-1]
-    body = body.replace('\\"', '"').replace("'", "\\'").replace("</", "<\\/")
+    body = body.replace('\\"', '"').replace("'", "\\'").replace("<", "\\x3c")
     return f"'{body}'"
 
 
@@ -101,7 +137,7 @@ def build_page(
     error_prefix = _js_string(t("connect.page.error_prefix"))
     error_unknown = _js_string(t("connect.page.error_unknown"))
     # Callbacks are JS functions, so splice them into the JSON object literal.
-    options_js = json.dumps(options)[:-1] + (
+    options_js = _json_js(options)[:-1] + (
         ", onEvent: (e) => { if (e && e.item) report(e.item, e.event); }"
         ", onSuccess: (d) => report(d && d.item, 'SUCCESS')"
         ", onError: (e) => { report(e && e.data && e.data.item, 'ERROR');"
@@ -110,7 +146,7 @@ def build_page(
     )
     return PAGE_TEMPLATE.format(
         script_url=script_url,
-        base_path=json.dumps(base_path),
+        base_path=_json_js(base_path),
         options=options_js,
         lang=html.escape(language),
         title=html.escape(t("connect.page.title")),
@@ -118,6 +154,49 @@ def build_page(
         opening=html.escape(t("connect.page.opening")),
         connected_prefix=_js_string(t("connect.page.connected_prefix")),
         connected_suffix=_js_string(t("connect.page.connected_suffix")),
+        done_text=_js_string(t("connect.page.done")),
+    )
+
+
+def build_teller_page(
+    application_id: str, environment: str, base_path: str, *, script_url: str = TELLER_CONNECT_JS
+) -> str:
+    """Render the loopback HTML page that opens Teller Connect and posts each enrollment to the CLI.
+
+    The access token is only ever POSTed to the loopback server; it is never written into the page text.
+
+    Args:
+        application_id: Teller application id (``app_...``).
+        environment: ``sandbox``, ``development`` or ``production``.
+        base_path: Secret path prefix (``/<nonce>``) for callbacks.
+        script_url: Teller Connect script URL.
+
+    Returns:
+        str: HTML document.
+    """
+    language = get_language()
+    error_prefix = _js_string(t("connect.page.error_prefix"))
+    options = _json_js(
+        {"applicationId": application_id, "environment": environment, "products": ["balance", "transactions"]}
+    )[:-1] + (
+        ", onInit: () => setTimeout(() => connect.open(), 0)"
+        ", onSuccess: (e) => { const id = e && e.enrollment && e.enrollment.id; if (!id) return;"
+        " fetch(base + '/item', {method: 'POST', headers: {'Content-Type': 'application/json'},"
+        " body: JSON.stringify({enrollmentId: id, accessToken: e.accessToken})})"
+        f".then((r) => {{ if (!r.ok) throw new Error('HTTP ' + r.status);"
+        f" status({_js_string(t('connect.page.connected_prefix'))} + id"
+        f" + {_js_string(t('connect.page.connected_suffix'))}); }})"
+        f".catch((err) => status({error_prefix} + err)); }}"
+        ", onExit: done }"
+    )
+    return TELLER_PAGE_TEMPLATE.format(
+        script_url=script_url,
+        base_path=_json_js(base_path),
+        options=options,
+        lang=html.escape(language),
+        title=html.escape(t("connect.page.title")),
+        heading=html.escape(t("connect.page.heading")),
+        opening=html.escape(t("connect.page.opening_teller")),
         done_text=_js_string(t("connect.page.done")),
     )
 
@@ -130,6 +209,7 @@ class _Session:
     page: str
     items: queue.Queue[str] = field(default_factory=queue.Queue)
     done: threading.Event = field(default_factory=threading.Event)
+    on_token: Callable[[str, str], None] | None = None  # Teller: (enrollment_id, access_token) -> persist
 
 
 def _make_handler(session: _Session) -> type[BaseHTTPRequestHandler]:
@@ -166,9 +246,16 @@ def _make_handler(session: _Session) -> type[BaseHTTPRequestHandler]:
             body = self.rfile.read(length) if length else b""
             if self.path == f"{base}/item":
                 try:
-                    item_id = str(json.loads(body or b"{}").get("itemId") or "").strip()
+                    payload = json.loads(body or b"{}")
+                    item_id = str(payload.get("itemId") or payload.get("enrollmentId") or "").strip()
+                    token = str(payload.get("accessToken") or "").strip()
                 except (ValueError, AttributeError):
-                    item_id = ""
+                    item_id, token = "", ""
+                if item_id and session.on_token is not None:
+                    if not token:
+                        self._reply(400)
+                        return
+                    session.on_token(item_id, token)
                 if item_id:
                     session.items.put(item_id)
                 self._reply(204)
@@ -211,8 +298,65 @@ def run_connect_flow(
     token = client.create_connect_token(client_user_id=client_user_id)
     session = _Session(nonce=secrets.token_urlsafe(16), page="")
     session.page = build_page(token, f"/{session.nonce}", sandbox=sandbox)
+    return _serve(session, on_item, timeout=timeout, open_browser=open_browser, on_url=on_url, name="pluggy-connect")
+
+
+def run_teller_connect_flow(
+    application_id: str,
+    environment: str,
+    on_token: Callable[[str, str], None],
+    on_item: Callable[[str], None],
+    *,
+    timeout: float = 30 * 60,
+    open_browser: Callable[[str], Any] = webbrowser.open,
+    on_url: Callable[[str], None] | None = None,
+) -> list[str]:
+    """Serve Teller Connect locally and collect the enrollments (and their access tokens) the user creates.
+
+    ``on_token`` runs before ``on_item`` for each enrollment, so the token is persisted before anything else
+    happens (Teller shows it only once).
+
+    Args:
+        application_id: Teller application id.
+        environment: ``sandbox``, ``development`` or ``production``.
+        on_token: Callback receiving ``(enrollment_id, access_token)``; must persist the token.
+        on_item: Callback receiving each new enrollment id.
+        timeout: Seconds to wait for the user to finish.
+        open_browser: Function opening a URL (injectable for tests).
+        on_url: Optional callback receiving the local page URL.
+
+    Returns:
+        list[str]: Enrollment ids received, in arrival order.
+    """
+    session = _Session(nonce=secrets.token_urlsafe(16), page="", on_token=on_token)
+    session.page = build_teller_page(application_id, environment, f"/{session.nonce}")
+    return _serve(session, on_item, timeout=timeout, open_browser=open_browser, on_url=on_url, name="teller-connect")
+
+
+def _serve(
+    session: _Session,
+    on_item: Callable[[str], None],
+    *,
+    timeout: float,
+    open_browser: Callable[[str], Any],
+    on_url: Callable[[str], None] | None,
+    name: str,
+) -> list[str]:
+    """Run the loopback server for ``session`` until the widget closes or ``timeout`` passes.
+
+    Args:
+        session: Prepared session (page rendered).
+        on_item: Callback receiving each new item id.
+        timeout: Seconds to wait.
+        open_browser: Function opening a URL.
+        on_url: Optional callback receiving the page URL.
+        name: Thread name.
+
+    Returns:
+        list[str]: Item ids received, in arrival order.
+    """
     server = ThreadingHTTPServer(("127.0.0.1", 0), _make_handler(session))
-    thread = threading.Thread(target=server.serve_forever, name="pluggy-connect", daemon=True)
+    thread = threading.Thread(target=server.serve_forever, name=name, daemon=True)
     thread.start()
     url = f"http://127.0.0.1:{server.server_address[1]}/{session.nonce}"
     received: list[str] = []

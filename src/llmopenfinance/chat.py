@@ -18,17 +18,21 @@ from __future__ import annotations
 
 import json
 import logging
+import os
 import re
 from collections.abc import Generator, Mapping, Sequence
 from contextlib import closing
 from dataclasses import dataclass
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
-from pyllmrouter import BaseChat, LLMError, create_chat
+from pyllmrouter import BaseChat, LLMError, create_chat, detect_provider
 
 from llmopenfinance.constants import LLM_TEMPERATURE, LOCAL_PROVIDERS
 from llmopenfinance.i18n import t
 from llmopenfinance.tools import ToolCall, ToolResult
+
+if TYPE_CHECKING:
+    from llmopenfinance.settings import LlmSettings
 
 __all__ = [
     "TOOL_CLOSE",
@@ -92,19 +96,32 @@ Event = TextDelta | ToolCallsReady
 # ---------------------------------------------------------------------------
 
 
-def create_llm(provider: str | None = None, model: str = "") -> BaseChat:
+def create_llm(provider: str | None = None, model: str = "", *, settings: LlmSettings | None = None) -> BaseChat:
     """Create the pyllmrouter chat for ``provider``.
 
     Args:
         provider: A pyllmrouter provider name or alias. ``None``, blank or ``"auto"`` means "not chosen":
             pyllmrouter then reads ``LLMROUTER_PROVIDER`` and finally auto-detects the first usable provider.
         model: Model id (empty = the provider's default, or its model environment variable).
+        settings: The ``[llm]`` options of ``config.toml``. ``switch_on_quota`` is forwarded to pyllmrouter
+            (``LLMROUTER_SWITCH_ON_QUOTA``, unless you already set it); ``failover = false`` makes an automatic
+            choice resolve to ONE detected provider instead of a failover router (as does an explicit ``model``).
+            Web search is always off, whatever ``LLMROUTER_WEB_SEARCH`` says.
 
     Returns:
         BaseChat: A ready chat session. An unknown or unusable provider (missing credential or SDK, server down) raises
         a pyllmrouter ``LLMError``.
     """
-    return create_chat(provider or None, model or None)
+    chosen = None if (provider or "").strip().lower() in {"", "auto"} else provider  # None: env var, then detection
+    if settings is not None:
+        automatic = chosen is None and not os.environ.get("LLMROUTER_PROVIDER")
+        if automatic and (not settings.failover or model):  # a failover router ignores ``model``
+            chosen = detect_provider()
+        target = (chosen or os.environ.get("LLMROUTER_PROVIDER") or "").strip().lower()
+        # A local model must stay local: never let quota switching fail over to a cloud provider.
+        if settings.switch_on_quota and target not in LOCAL_PROVIDERS:
+            os.environ.setdefault("LLMROUTER_SWITCH_ON_QUOTA", "1")  # pyllmrouter reads this variable
+    return create_chat(chosen, model or None, web_search=False)  # never let financial data reach web search
 
 
 def provider_name(llm: Any) -> str:
