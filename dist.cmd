@@ -18,11 +18,11 @@ echo - update pyllmrouter
 uv pip install --force-reinstall --no-deps pyllmrouter[all]
 
 echo - install on venv
-for %%f in ("%~dp0dist\llmopenfinance-*.whl") do uv pip install --force-reinstall --no-deps "%%f[all]"
+for %%f in ("%~dp0dist\llmopenfinance-*.whl") do uv pip install --force-reinstall --no-deps "%%f"
 
 echo - install on system
-for %%f in ("%~dp0dist\llmopenfinance-*.whl") do uv pip install --system --extra-index-url "%TORCH_INDEX%" --index-strategy unsafe-best-match "%%f[all]"
-REM for %%f in ("%~dp0dist\llmopenfinance-*.whl") do uv pip install --system --no-deps --force-reinstall "%%f[all]"
+for %%f in ("%~dp0dist\llmopenfinance-*.whl") do uv pip install --system --extra-index-url "%TORCH_INDEX%" --index-strategy unsafe-best-match "%%f"
+REM for %%f in ("%~dp0dist\llmopenfinance-*.whl") do uv pip install --system --no-deps --force-reinstall "%%f"
 
 echo - config
 set "MG_HOME=%llmopenfinance_HOME%"
