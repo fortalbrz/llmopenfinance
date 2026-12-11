@@ -9,7 +9,7 @@ description = "Console and web chat with an LLM financial assistant over your Op
 readme = "README.md"
 requires-python = ">=3.12"
 authors = [{ name = "Jorge Albuquerque" }]
-license = { text = "MIT" }
+license = { file = "LICENSE" }
 keywords = ["open finance", "pluggy", "teller", "llm", "pyllmrouter", "ollama", "claude", "duckdb", "personal finance"]
 classifiers = [
     "Development Status :: 3 - Alpha",
@@ -26,7 +26,6 @@ dependencies = [
 ]
 
 [project.scripts]
-llmopenfinancenance = "llmopenfinance.__main__:main"
 llmopenfinance = "llmopenfinance.__main__:main"
 
 [project.optional-dependencies]
