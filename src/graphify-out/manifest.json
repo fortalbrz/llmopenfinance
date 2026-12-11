@@ -1,50 +1,50 @@
 {
   "llmopenfinance/__init__.py": {
-    "mtime": 1795366478.8010025,
-    "seen": 1797008455.0105813,
-    "ast_hash": "cf38d7ea748d0fcf9d03c767c4838b4d",
+    "mtime": 1797012045.6585114,
+    "seen": 1797014455.7411146,
+    "ast_hash": "fc46abd7302ee8f38e1a50ca804d2728",
     "semantic_hash": ""
   },
   "llmopenfinance/__main__.py": {
-    "mtime": 1796027810.1933768,
-    "seen": 1797008455.0105813,
-    "ast_hash": "61c5fb81e4d747c0ace2bae340a2a4cf",
+    "mtime": 1797010198.2515106,
+    "seen": 1797014455.7411146,
+    "ast_hash": "0bc65e39571f6a09ad19c2f242b01eef",
     "semantic_hash": ""
   },
   "llmopenfinance/agent.py": {
-    "mtime": 1796027818.7710655,
-    "seen": 1797008455.0105813,
-    "ast_hash": "090fcfee786ab933404dce8c8ea95726",
+    "mtime": 1797009194.3461225,
+    "seen": 1797014455.7411146,
+    "ast_hash": "828b0c96f2eba9569a68172adac97c19",
     "semantic_hash": ""
   },
   "llmopenfinance/analytics.py": {
-    "mtime": 1795390825.5572,
-    "seen": 1797008455.0105813,
-    "ast_hash": "fc027fee83f21d67ef7d97acf126461b",
+    "mtime": 1797009189.378901,
+    "seen": 1797014455.7411146,
+    "ast_hash": "bc99ba936a6dab375bdf9af7ee700fe7",
     "semantic_hash": ""
   },
   "llmopenfinance/categorize.py": {
-    "mtime": 1795368521.7546608,
-    "seen": 1797008455.0105813,
-    "ast_hash": "a40fe2a4f1b95f9f38b538de4ed1a0cd",
+    "mtime": 1797010078.3123207,
+    "seen": 1797014455.7411146,
+    "ast_hash": "d0e583b4bd625260df1e6ab7207842c9",
     "semantic_hash": ""
   },
   "llmopenfinance/chat.py": {
-    "mtime": 1796027818.7950625,
-    "seen": 1797008455.0105813,
-    "ast_hash": "b5bb913fa4d98a48ef4c7d23c9bb9875",
+    "mtime": 1797012722.7532895,
+    "seen": 1797014455.7411146,
+    "ast_hash": "31be605f3488f3993391327bac685eb5",
     "semantic_hash": ""
   },
   "llmopenfinance/connect.py": {
-    "mtime": 1795410082.3116775,
-    "seen": 1797008455.0105813,
-    "ast_hash": "981d339d0938a9d96e358df281385779",
+    "mtime": 1797012367.3933113,
+    "seen": 1797014455.7411146,
+    "ast_hash": "70ee336f0e69d0fd9d2d47d486d8488c",
     "semantic_hash": ""
   },
   "llmopenfinance/constants.py": {
-    "mtime": 1796027818.6467333,
-    "seen": 1797008455.0105813,
-    "ast_hash": "e25ea9288d5b1fd19786863a90efaf1e",
+    "mtime": 1797009221.9383726,
+    "seen": 1797014455.7411146,
+    "ast_hash": "82db6927955ffe76b26437db4ebe2845",
     "semantic_hash": ""
   },
   "llmopenfinance/i18n.py": {
@@ -54,27 +54,27 @@
     "semantic_hash": ""
   },
   "llmopenfinance/messages_en.py": {
-    "mtime": 1796027810.1953769,
-    "seen": 1797008455.0105813,
-    "ast_hash": "4c08e5c8b6bbce4189644b2ba37f5522",
+    "mtime": 1797014156.1175127,
+    "seen": 1797014455.7411146,
+    "ast_hash": "7b0691fdb89f4cddc5a9fa5b4dcf953e",
     "semantic_hash": ""
   },
   "llmopenfinance/messages_pt.py": {
-    "mtime": 1796027810.1963773,
-    "seen": 1797008455.0105813,
-    "ast_hash": "6f8c8882d309e0593f99576aca899582",
+    "mtime": 1797014181.8824868,
+    "seen": 1797014455.7411146,
+    "ast_hash": "be47de4de538e058b89977ebae5ac9a5",
     "semantic_hash": ""
   },
   "llmopenfinance/pluggy.py": {
-    "mtime": 1795368523.6202087,
-    "seen": 1797008455.0105813,
-    "ast_hash": "ea4e75bfbb8cbf26fd8c5927671bab4a",
+    "mtime": 1797009123.3901029,
+    "seen": 1797014455.7411146,
+    "ast_hash": "1a3b2574720c87f5840f6433636a7873",
     "semantic_hash": ""
   },
   "llmopenfinance/session.py": {
-    "mtime": 1796027818.819067,
-    "seen": 1797008455.0105813,
-    "ast_hash": "80eda7c3f3ab59e11ac5830bf798a16d",
+    "mtime": 1797014156.1175127,
+    "seen": 1797014455.7411146,
+    "ast_hash": "d0192746ae8a7f85e5c6dddcb8f8aa0f",
     "semantic_hash": ""
   },
   "llmopenfinance/store.py": {
@@ -84,15 +84,15 @@
     "semantic_hash": ""
   },
   "llmopenfinance/sync.py": {
-    "mtime": 1795391174.0793748,
-    "seen": 1797008455.0105813,
-    "ast_hash": "a09195a0ddd7f2bb9a4e4a2220bb8d0d",
+    "mtime": 1797009393.698745,
+    "seen": 1797014455.7411146,
+    "ast_hash": "f53a7954dcad5895bbc9a5c570f26f26",
     "semantic_hash": ""
   },
   "llmopenfinance/tools.py": {
-    "mtime": 1796027810.1983774,
-    "seen": 1797008455.0105813,
-    "ast_hash": "c2f41dc21fa13b92b66adb8ab194c591",
+    "mtime": 1797014181.8814867,
+    "seen": 1797014455.7411146,
+    "ast_hash": "7adff484c468186b15c579f50e47c35f",
     "semantic_hash": ""
   },
   "llmopenfinance/ui.py": {
@@ -117,6 +117,36 @@
     "mtime": 1795406388.9857986,
     "seen": 1797008455.0105813,
     "ast_hash": "2e2ff70274f7254bd0e33c88c29ba514",
+    "semantic_hash": ""
+  },
+  "llmopenfinance/_version.py": {
+    "mtime": 1797012045.6585114,
+    "seen": 1797014455.7411146,
+    "ast_hash": "f888a6efa00b150e918737a9bad95aab",
+    "semantic_hash": ""
+  },
+  "llmopenfinance/providers.py": {
+    "mtime": 1797010078.3123207,
+    "seen": 1797014455.7411146,
+    "ast_hash": "30c957f09c25d19e220b08d0bfc7c370",
+    "semantic_hash": ""
+  },
+  "llmopenfinance/semantic.py": {
+    "mtime": 1797014103.7687337,
+    "seen": 1797014455.7411146,
+    "ast_hash": "0c6c41b3aabbe91772992c8a91d6e46b",
+    "semantic_hash": ""
+  },
+  "llmopenfinance/settings.py": {
+    "mtime": 1797012626.9808495,
+    "seen": 1797014455.7411146,
+    "ast_hash": "f829e6a7f18b54a4af93d10a096536ed",
+    "semantic_hash": ""
+  },
+  "llmopenfinance/teller.py": {
+    "mtime": 1797010172.927776,
+    "seen": 1797014455.7411146,
+    "ast_hash": "e9492f9ca773621b6151643044f6a7fd",
     "semantic_hash": ""
   }
 }

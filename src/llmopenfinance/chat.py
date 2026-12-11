@@ -25,7 +25,8 @@ from contextlib import closing
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 
-from pyllmrouter import BaseChat, LLMError, create_chat, detect_provider
+from pyllmrouter import BaseChat, LLMError, create_chat, detect_provider, normalize_provider
+from pyllmrouter.config import load_config
 
 from llmopenfinance.constants import LLM_TEMPERATURE, LOCAL_PROVIDERS
 from llmopenfinance.i18n import t
@@ -96,6 +97,23 @@ Event = TextDelta | ToolCallsReady
 # ---------------------------------------------------------------------------
 
 
+def _quota_switching_allowed(name: str) -> bool:
+    """Tell whether quota switching may be enabled for the provider that ``name`` resolves to.
+
+    Args:
+        name: Provider name or alias as typed; blank means "automatic" (a failover router, switching is the point).
+
+    Returns:
+        bool: ``False`` for a local provider (data must stay local) and for an unknown name (fail closed).
+    """
+    if not name.strip():
+        return True
+    try:
+        return normalize_provider(name).value not in LOCAL_PROVIDERS
+    except (ValueError, LLMError):
+        return False
+
+
 def create_llm(provider: str | None = None, model: str = "", *, settings: LlmSettings | None = None) -> BaseChat:
     """Create the pyllmrouter chat for ``provider``.
 
@@ -117,10 +135,12 @@ def create_llm(provider: str | None = None, model: str = "", *, settings: LlmSet
         automatic = chosen is None and not os.environ.get("LLMROUTER_PROVIDER")
         if automatic and (not settings.failover or model):  # a failover router ignores ``model``
             chosen = detect_provider()
-        target = (chosen or os.environ.get("LLMROUTER_PROVIDER") or "").strip().lower()
         # A local model must stay local: never let quota switching fail over to a cloud provider.
-        if settings.switch_on_quota and target not in LOCAL_PROVIDERS:
+        named = chosen or os.environ.get("LLMROUTER_PROVIDER") or load_config().provider or ""
+        if settings.switch_on_quota and _quota_switching_allowed(named):
             os.environ.setdefault("LLMROUTER_SWITCH_ON_QUOTA", "1")  # pyllmrouter reads this variable
+        elif not _quota_switching_allowed(named):
+            os.environ["LLMROUTER_SWITCH_ON_QUOTA"] = "0"  # a local or unknown provider never fails over to a cloud one
     return create_chat(chosen, model or None, web_search=False)  # never let financial data reach web search
 
 

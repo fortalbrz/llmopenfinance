@@ -79,10 +79,11 @@ def test_create_llm_never_enables_quota_switching_for_a_local_provider(monkeypat
     monkeypatch.delenv("LLMROUTER_SWITCH_ON_QUOTA", raising=False)
     monkeypatch.delenv("LLMROUTER_PROVIDER", raising=False)
     create_llm("ollama", settings=LlmSettings(switch_on_quota=True))
-    assert "LLMROUTER_SWITCH_ON_QUOTA" not in os.environ
+    assert os.environ["LLMROUTER_SWITCH_ON_QUOTA"] == "0"
+    monkeypatch.setenv("LLMROUTER_SWITCH_ON_QUOTA", "1")
     monkeypatch.setenv("LLMROUTER_PROVIDER", "llamacpp")
     create_llm("auto", settings=LlmSettings(switch_on_quota=True))
-    assert "LLMROUTER_SWITCH_ON_QUOTA" not in os.environ
+    assert os.environ["LLMROUTER_SWITCH_ON_QUOTA"] == "0"  # forced off even when the environment asked for it
 
 
 @pytest.mark.parametrize(("failover", "model"), [(False, ""), (True, "m1")])
@@ -319,3 +320,21 @@ def test_stream_turn_uses_the_low_temperature(monkeypatch: pytest.MonkeyPatch):
     monkeypatch.setattr(chat, "chat_stream", spy)
     list(stream_turn(chat, "q", TOOL_NAMES))
     assert seen == [0.2]
+
+
+@pytest.mark.parametrize("alias", ["llama.cpp", "llama_cpp", "ollama-server", "OLLAMA"])
+def test_quota_switching_is_off_for_local_provider_aliases(monkeypatch: pytest.MonkeyPatch, alias: str):
+    monkeypatch.delenv("LLMROUTER_SWITCH_ON_QUOTA", raising=False)
+    monkeypatch.delenv("LLMROUTER_PROVIDER", raising=False)
+    monkeypatch.setattr("llmopenfinance.chat.create_chat", lambda *_a, **_k: object())
+    create_llm(alias, settings=LlmSettings(switch_on_quota=True))
+    assert os.environ["LLMROUTER_SWITCH_ON_QUOTA"] == "0"
+    monkeypatch.delenv("LLMROUTER_SWITCH_ON_QUOTA")
+
+
+def test_quota_switching_fails_closed_for_an_unknown_provider(monkeypatch: pytest.MonkeyPatch):
+    monkeypatch.delenv("LLMROUTER_SWITCH_ON_QUOTA", raising=False)
+    monkeypatch.setattr("llmopenfinance.chat.create_chat", lambda *_a, **_k: object())
+    create_llm("nope", settings=LlmSettings(switch_on_quota=True))
+    assert os.environ["LLMROUTER_SWITCH_ON_QUOTA"] == "0"
+    monkeypatch.delenv("LLMROUTER_SWITCH_ON_QUOTA")

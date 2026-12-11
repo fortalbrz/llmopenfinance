@@ -282,8 +282,11 @@ Pluggy / Teller ──sync──▶ DuckDB (local) ──somente leitura──�
   - Isso continua funcionando mesmo depois que a categorização paga da Pluggy termina ao fim do período de teste.
 - O **assistente** (`agent.py`, `tools.py`, `analytics.py`):
   - O prompt de sistema leva um resumo compacto das suas finanças.
-  - O modelo chama ferramentas SQL determinísticas para obter os detalhes, então os números que ele informa vêm dos seus dados.
-  - Para provedores remotos há também uma saída de emergência `run_sql`, protegida (desligada por padrão nos locais).
+  - O modelo chama ferramentas determinísticas para obter os detalhes, então os números que ele informa vêm dos seus dados.
+  - Quando nenhuma ferramenta fixa serve, o modelo usa `ask_data`: ele extrai as entidades (estabelecimentos, categorias,
+    contas, período, valores, métrica, agrupamento), o código as casa com os valores reais do seu banco e executa uma
+    consulta parametrizada. O modelo nunca escreve SQL.
+  - O `run_sql` (um `SELECT` protegido escrito pelo modelo) ainda existe, mas é opcional: use `--sql`.
 
 Detalhes: [docs/architecture.md](docs/architecture.md).
 
@@ -291,9 +294,9 @@ Detalhes: [docs/architecture.md](docs/architecture.md).
 
 Com um provedor local (`ollama` ou `llamacpp`), nada sai da sua máquina além da própria sincronização com a Pluggy / Teller.
 Com qualquer outro provedor, o resumo e as linhas devolvidas pelas ferramentas são enviados ao serviço desse provedor, e o
-chat exibe um aviso dizendo isso. Cada resultado de ferramenta é limitado a 100 linhas, mas o `run_sql` (ativado por
-padrão nos provedores remotos) pode selecionar qualquer coluna, inclusive o registro bruto completo da Pluggy de uma
-transação. Use `--no-sql` para limitar o modelo às ferramentas curadas. O banco de dados local
+chat exibe um aviso dizendo isso. Cada resultado de ferramenta é limitado a 100 linhas. O `run_sql` fica desligado por
+padrão em qualquer provedor; se você o ligar com `--sql`, o modelo pode selecionar qualquer coluna, inclusive o registro
+bruto completo da Pluggy de uma transação. O banco de dados local
 fica em `~/.llmopenfinance/finance.duckdb` (altere com `--db`, `LLMOPENFINANCE_DB` ou `db` no `config.toml`). Os tokens de
 acesso da Teller ficam em `teller_tokens.json`, ao lado dele, legíveis só por você. A busca na web fica sempre desligada,
 mesmo com `LLMROUTER_WEB_SEARCH` definido, para que seus dados nunca cheguem a um buscador.

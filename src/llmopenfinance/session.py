@@ -264,7 +264,7 @@ def build_assistant(
     local = is_local(llm)
     if not local:
         emit("dim", t("cli.llm.privacy", provider=name))
-    sql = options.enable_sql if options.enable_sql is not None else not local
+    sql = bool(options.enable_sql)  # LLM-written SQL is opt-in (--sql); ask_data is the default fallback
     registry = ToolRegistry(session.connection, enable_sql=sql)
     return AssistantBuild(assistant=FinanceAssistant(llm, registry, session.snapshot), notices=tuple(notices))
 

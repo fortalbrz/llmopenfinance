@@ -84,6 +84,8 @@ Use **`uv` only**: `uv add pkg`, `uv add --dev pkg`, `uv run tool`. Commit `uv.l
   (`settings.py`, documented in `docs/configuration.md`). Unknown config keys are an error: add a key to the
   dataclasses and `default_config_text()` together, and to `config.example.toml` and the docs.
 - Read configuration through `settings.current()`; never `os.environ` directly, except for secrets in the clients.
+- Never let the model write SQL by default: uncommon questions go through `ask_data` (`semantic.py`: closed schema, names grounded
+  against DB values, bound parameters). `run_sql` is opt-in (`--sql`).
 - Currency and time zone come from the provider (`analytics.set_home_currency`): never hard-code `R$`.
 
 ## 6. Testing

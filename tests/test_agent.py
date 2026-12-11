@@ -235,13 +235,13 @@ def test_interrupted_while_streaming_rolls_back(con: Any):
 
 
 def test_system_prompt_pt_is_byte_identical():
-    """The pt-BR prompt moved into the catalog must be exactly what the old constant held."""
+    """The pt-BR prompt is pinned; it changed once on purpose (ask_data replaces the run_sql hint)."""
     prompt = system_prompt()
     assert (
         hashlib.sha256(prompt.encode()).hexdigest()
-        == "75aac0f1c8c6815c7d3bae9038b3719ee1996699a020466909acf387e71edb53"
+        == "97b3b268555fe65a9a63765c07076704f46adfa38deedd726e0d1a4f8392f80c"
     )
-    assert len(prompt) == 1856
+    assert len(prompt) == 2025
 
 
 def test_system_prompt_en(use_language: Callable[[str], None]):
@@ -253,7 +253,8 @@ def test_system_prompt_en(use_language: Callable[[str], None]):
     for number in range(1, 8):
         assert re.search(rf"^{number}\. ", prompt, re.MULTILINE), f"rule {number} missing"
     assert "detect_subscriptions" in prompt
-    assert "run_sql" in prompt
+    assert "ask_data" in prompt
+    assert "run_sql" not in prompt
     assert "/sync" in prompt
     assert re.search(r"^8\. Stored category labels .* Brazilian Portuguese", prompt, re.MULTILINE)
     assert "translate them naturally when answering" in prompt

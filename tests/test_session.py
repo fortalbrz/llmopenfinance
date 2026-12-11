@@ -157,7 +157,7 @@ def test_build_assistant_unreachable_llm_notices(session: ChatSession, db_path: 
     assert [h.text for h in hints[:-1]] == specific
 
 
-def test_build_assistant_remote_provider_gets_privacy_notice_and_sql(session: ChatSession, db_path: Path):
+def test_build_assistant_remote_provider_gets_privacy_notice_and_no_sql(session: ChatSession, db_path: Path):
     build = build_assistant(
         make_factories(db_path, llm=fake_llm([], provider="anthropic")),
         session,
@@ -168,7 +168,8 @@ def test_build_assistant_remote_provider_gets_privacy_notice_and_sql(session: Ch
     assert build.assistant is not None
     assert build.notices[-1] == Notice("dim", t("cli.llm.privacy", provider="anthropic"))
     assert "anthropic" in build.notices[-1].text
-    assert "run_sql" in build.assistant.registry.names  # SQL defaults on for remote providers
+    assert "run_sql" not in build.assistant.registry.names  # LLM-written SQL is opt-in for every provider
+    assert "ask_data" in build.assistant.registry.names
 
 
 def test_build_assistant_local_provider_has_no_privacy_notice_and_no_sql(session: ChatSession, db_path: Path):

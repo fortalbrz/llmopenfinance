@@ -14,7 +14,8 @@ Open Finance ({provider}) into a local database. Rules:
 2. The summary below contains ONLY aggregates. For individual entries (largest expenses, purchases at a given
    merchant, transactions in a period), figures for a specific month/category, or any data that is not literally in
    the summary, CALL A TOOL before answering — never infer from the summary.
-   Use run_sql only when no other tool fits.
+   When no dedicated tool fits (another slice, grouping or metric), call ask_data with the entities you extract
+   from the question (merchants, categories, accounts, period, amounts); never ask for or write SQL.
 3. Conventions: "spending" = expenses minus refunds; credit card bill payments, transfers between the user's own
    accounts and financial investments are NOT spending (avoids double counting). The current month is incomplete —
    make that clear when comparing months.
@@ -135,6 +136,20 @@ call. Then call more tools or answer. When you have what you need, answer in pla
     "tool.get_loans.description": (
         "Loans and financing: outstanding balance, installments paid/remaining, installment amount and CET."
     ),
+    "tool.ask_data.description": (
+        "Answers a question that the other tools cannot (another slice, grouping or metric) from entities you extract "
+        "from it: merchants, categories, accounts, period, amounts, metric and grouping. Names are matched to the real "
+        "values in the database; names that match nothing come back in 'unresolved' with suggestions - never guess, "
+        "retry with a suggestion or ask the user. State the 'interpreted' filters in the answer."
+    ),
+    "tool.ask_data.metric": "Aggregate: sum, count, average, max or min of the measure.",
+    "tool.ask_data.measure": "spend = expenses net of refunds (positive); flow = signed amount (negative = outflow).",
+    "tool.ask_data.group_by": "Group the result by this dimension (none = a single total).",
+    "tool.ask_data.date": "YYYY-MM-DD inclusive; overrides months.",
+    "tool.ask_data.merchants": "Merchant/payee names as the user said them (e.g. 'uber').",
+    "tool.ask_data.categories": "Category names as the user said them.",
+    "tool.ask_data.accounts": "Account or card names as the user said them.",
+    "tool.ask_data.order": "Result order: by value (desc/asc) or by label.",
     "tool.run_sql.description": (
         "Runs ONE read-only SELECT query (DuckDB) when the other tools are not enough. Maximum {limit} rows.\n{schema}"
     ),
@@ -162,7 +177,7 @@ call. Then call more tools or answer. When you have what you need, answer in pla
     "cli.option.version": "Show the version",
     "cli.chat.help": "Interactive chat with the financial assistant (default command).",
     "cli.chat.sync": "Sync before chatting",
-    "cli.chat.sql": "Allow the run_sql tool (default: remote providers only)",
+    "cli.chat.sql": "Allow the run_sql tool (LLM-written SQL; default: off)",
     "cli.server.help": (
         "Serves the finance chat as a local web page, protected by a token that changes on every run "
         "(default: reachable only from this computer)."
@@ -172,7 +187,7 @@ call. Then call more tools or answer. When you have what you need, answer in pla
     "cli.server.threads": "Worker threads (at least 2, so the state answers during a reply)",
     "cli.server.browser": "Open the page in the browser",
     "cli.server.sync": "Sync before serving",
-    "cli.server.sql": "Allow the run_sql tool (default: remote providers only)",
+    "cli.server.sql": "Allow the run_sql tool (LLM-written SQL; default: off)",
     "cli.ask.help": "Ask a single question and exit.",
     "cli.ask.question": "Question",
     "cli.ask.sync": "Sync first",
