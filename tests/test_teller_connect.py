@@ -104,3 +104,9 @@ def test_today_local_is_a_date_in_both_markets() -> None:
     us = today_local()
     set_home_currency("BRL")
     assert abs((today_local() - us).days) <= 1
+
+
+def test_teller_page_json_cannot_close_the_script():
+    html = build_teller_page("app_x</script><script>alert(1)//", "sandbox", "/n</script>")
+    assert html.count("</script>") == 2  # the Teller Connect loader and the inline script only
+    assert "\\u003c/script" in html

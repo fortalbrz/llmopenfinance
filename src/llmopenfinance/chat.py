@@ -114,11 +114,13 @@ def create_llm(provider: str | None = None, model: str = "", *, settings: LlmSet
     """
     chosen = None if (provider or "").strip().lower() in {"", "auto"} else provider  # None: env var, then detection
     if settings is not None:
-        if settings.switch_on_quota:
-            os.environ.setdefault("LLMROUTER_SWITCH_ON_QUOTA", "1")  # pyllmrouter reads this variable
         automatic = chosen is None and not os.environ.get("LLMROUTER_PROVIDER")
         if automatic and (not settings.failover or model):  # a failover router ignores ``model``
             chosen = detect_provider()
+        target = (chosen or os.environ.get("LLMROUTER_PROVIDER") or "").strip().lower()
+        # A local model must stay local: never let quota switching fail over to a cloud provider.
+        if settings.switch_on_quota and target not in LOCAL_PROVIDERS:
+            os.environ.setdefault("LLMROUTER_SWITCH_ON_QUOTA", "1")  # pyllmrouter reads this variable
     return create_chat(chosen, model or None, web_search=False)  # never let financial data reach web search
 
 

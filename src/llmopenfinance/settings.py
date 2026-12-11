@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import logging
 import os
+import re
 import tomllib
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field, fields
@@ -219,6 +220,26 @@ def _parse_dotenv(text: str) -> dict[str, str]:
 #: Only these variables are taken from a ``.env`` (a cloned repo's ``./.env`` must not set executable paths, servers
 #: or ``CODEX_HOME``). pyllmrouter loads its own variables from the same file, with its own protections.
 _DOTENV_PREFIXES = ("LLMOPENFINANCE_", "PLUGGY_", "TELLER_")
+# A ``./.env`` can belong to any project you ``cd`` into, so it may not redirect where config, data and tokens live.
+_CWD_DOTENV_BLOCKED = frozenset({ENV_HOME, ENV_CONFIG, ENV_DB_PATH})
+_TELLER_APP_ID = re.compile(r"app_[A-Za-z0-9]+")
+
+
+def _app_id(value: str) -> str:
+    """Validate a Teller application id (it is embedded in the Teller Connect page).
+
+    Args:
+        value: The configured id (may be empty).
+
+    Returns:
+        str: ``value`` unchanged.
+
+    Raises:
+        ConfigError: If ``value`` is not empty and not shaped like ``app_xxxxxxxx``.
+    """
+    if value and not _TELLER_APP_ID.fullmatch(value):
+        raise ConfigError("teller.application_id must look like 'app_xxxxxxxx' (letters and digits only)")
+    return value
 
 
 def load_dotenv(paths: Sequence[Path] | None = None, *, environ: dict[str, str] | None = None) -> list[Path]:
@@ -237,10 +258,13 @@ def load_dotenv(paths: Sequence[Path] | None = None, *, environ: dict[str, str] 
         list[Path]: The files that were read.
     """
     target = os.environ if environ is None else environ
+    default_paths = False
     if paths is None:
         if target.get(ENV_LOAD_ENV, "1").strip().lower() in {"0", "false", "no", "off"}:
             return []
         paths = [Path.cwd() / ".env", _home(target) / ".env"]
+        default_paths = True
+    blocked = _CWD_DOTENV_BLOCKED if default_paths else frozenset()
     loaded: list[Path] = []
     for path in paths:
         try:
@@ -248,7 +272,11 @@ def load_dotenv(paths: Sequence[Path] | None = None, *, environ: dict[str, str] 
         except OSError:
             continue
         loaded.append(path)
+        is_cwd = default_paths and path == paths[0]
         for key, value in _parse_dotenv(text).items():
+            if is_cwd and key in blocked:
+                logger.warning("Ignoring %s from %s: only the user-level .env may set it", key, path)
+                continue
             if key.startswith(_DOTENV_PREFIXES) and value and not target.get(key):
                 target[key] = value
     return loaded
@@ -479,7 +507,9 @@ def load_settings(path: Path | None = None, env: Mapping[str, str] | None = None
         ),
         pluggy=PluggySettings(item_ids=item_ids, sandbox=flag(pluggy_t, "sandbox", False)),
         teller=TellerSettings(
-            application_id=str(_pick(environ, ENV_TELLER_APPLICATION_ID, text(teller_t, "application_id"), "")),
+            application_id=_app_id(
+                str(_pick(environ, ENV_TELLER_APPLICATION_ID, text(teller_t, "application_id"), ""))
+            ),
             environment=_choice(
                 str(_pick(environ, ENV_TELLER_ENVIRONMENT, text(teller_t, "environment"), "sandbox")),
                 TELLER_ENVIRONMENTS,

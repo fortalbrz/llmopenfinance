@@ -65,11 +65,24 @@ def test_create_llm_never_enables_web_search(monkeypatch: pytest.MonkeyPatch):
 
 def test_create_llm_settings_switch_on_quota_sets_the_variable(monkeypatch: pytest.MonkeyPatch):
     monkeypatch.delenv("LLMROUTER_SWITCH_ON_QUOTA", raising=False)
-    create_llm("ollama", settings=LlmSettings(switch_on_quota=False))
+    monkeypatch.delenv("LLMROUTER_PROVIDER", raising=False)
+    monkeypatch.setattr("llmopenfinance.chat.create_chat", lambda *_a, **_k: object())  # no credentials needed
+    create_llm("anthropic", settings=LlmSettings(switch_on_quota=False))
     assert "LLMROUTER_SWITCH_ON_QUOTA" not in os.environ
-    create_llm("ollama", settings=LlmSettings(switch_on_quota=True))
+    create_llm("anthropic", settings=LlmSettings(switch_on_quota=True))
     assert os.environ["LLMROUTER_SWITCH_ON_QUOTA"] == "1"
     monkeypatch.delenv("LLMROUTER_SWITCH_ON_QUOTA")
+
+
+def test_create_llm_never_enables_quota_switching_for_a_local_provider(monkeypatch: pytest.MonkeyPatch):
+    """Quota switching could fail over to a cloud provider: a local model keeps financial data local."""
+    monkeypatch.delenv("LLMROUTER_SWITCH_ON_QUOTA", raising=False)
+    monkeypatch.delenv("LLMROUTER_PROVIDER", raising=False)
+    create_llm("ollama", settings=LlmSettings(switch_on_quota=True))
+    assert "LLMROUTER_SWITCH_ON_QUOTA" not in os.environ
+    monkeypatch.setenv("LLMROUTER_PROVIDER", "llamacpp")
+    create_llm("auto", settings=LlmSettings(switch_on_quota=True))
+    assert "LLMROUTER_SWITCH_ON_QUOTA" not in os.environ
 
 
 @pytest.mark.parametrize(("failover", "model"), [(False, ""), (True, "m1")])

@@ -162,4 +162,4 @@ def test_build_page_escapes_catalog_text(monkeypatch):
     assert f"<h1>{escaped}</h1>" in html
     # Exactly one closing script tag in the body: the nasty text never ends the inline script early.
     assert script.count("</script>") == 1
-    assert "'O\\'Brien \"quoted\" <\\/script><b>& back\\\\slash'" in script
+    assert "'O\\'Brien \"quoted\" \\x3c/script>\\x3cb>& back\\\\slash'" in script

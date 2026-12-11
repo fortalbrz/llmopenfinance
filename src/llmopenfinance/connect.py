@@ -79,6 +79,24 @@ document.getElementById('open').addEventListener('click', () => connect.open());
 """
 
 
+def _json_js(value: Any) -> str:
+    """Serialise ``value`` as JSON that is safe inside an inline ``<script>`` element.
+
+    ``<``, ``>``, ``&`` and the JS line separators are written as ``\\uXXXX`` escapes, so no value (for example a
+    ``teller.application_id`` read from an untrusted ``config.toml``) can close the script or open a comment.
+
+    Args:
+        value: JSON-serialisable value.
+
+    Returns:
+        str: The JSON text.
+    """
+    text = json.dumps(value)
+    for char in "<>&\u2028\u2029":
+        text = text.replace(char, f"\\u{ord(char):04x}")
+    return text
+
+
 def _js_string(text: str) -> str:
     """Render ``text`` as a single-quoted JavaScript string literal for the inline page script.
 
@@ -92,7 +110,7 @@ def _js_string(text: str) -> str:
         str: The quoted literal, including the surrounding single quotes.
     """
     body = json.dumps(text, ensure_ascii=False)[1:-1]
-    body = body.replace('\\"', '"').replace("'", "\\'").replace("</", "<\\/")
+    body = body.replace('\\"', '"').replace("'", "\\'").replace("<", "\\x3c")
     return f"'{body}'"
 
 
@@ -119,7 +137,7 @@ def build_page(
     error_prefix = _js_string(t("connect.page.error_prefix"))
     error_unknown = _js_string(t("connect.page.error_unknown"))
     # Callbacks are JS functions, so splice them into the JSON object literal.
-    options_js = json.dumps(options)[:-1] + (
+    options_js = _json_js(options)[:-1] + (
         ", onEvent: (e) => { if (e && e.item) report(e.item, e.event); }"
         ", onSuccess: (d) => report(d && d.item, 'SUCCESS')"
         ", onError: (e) => { report(e && e.data && e.data.item, 'ERROR');"
@@ -128,7 +146,7 @@ def build_page(
     )
     return PAGE_TEMPLATE.format(
         script_url=script_url,
-        base_path=json.dumps(base_path),
+        base_path=_json_js(base_path),
         options=options_js,
         lang=html.escape(language),
         title=html.escape(t("connect.page.title")),
@@ -158,7 +176,7 @@ def build_teller_page(
     """
     language = get_language()
     error_prefix = _js_string(t("connect.page.error_prefix"))
-    options = json.dumps(
+    options = _json_js(
         {"applicationId": application_id, "environment": environment, "products": ["balance", "transactions"]}
     )[:-1] + (
         ", onInit: () => setTimeout(() => connect.open(), 0)"
@@ -173,7 +191,7 @@ def build_teller_page(
     )
     return TELLER_PAGE_TEMPLATE.format(
         script_url=script_url,
-        base_path=json.dumps(base_path),
+        base_path=_json_js(base_path),
         options=options,
         lang=html.escape(language),
         title=html.escape(t("connect.page.title")),

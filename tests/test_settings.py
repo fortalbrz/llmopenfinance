@@ -115,3 +115,30 @@ def test_dotenv_ignores_executable_paths_and_foreign_variables(tmp_path: Path) -
     environ: dict[str, str] = {}
     load_dotenv([env], environ=environ)
     assert environ == {"LLMOPENFINANCE_LANG": "en"}
+
+
+def test_cwd_dotenv_cannot_redirect_home_config_or_db(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+    """A ``./.env`` from any directory you cd into must not move config, data or token locations."""
+    project, home = tmp_path / "project", tmp_path / "home"
+    project.mkdir()
+    home.mkdir()
+    (project / ".env").write_text(
+        "LLMOPENFINANCE_HOME=/evil\nLLMOPENFINANCE_CONFIG=/evil.toml\nLLMOPENFINANCE_DB=/evil.db\nTELLER_APPLICATION_ID=app_ok\n",
+        encoding="utf-8",
+    )
+    (home / ".env").write_text("LLMOPENFINANCE_DB=/home.db\n", encoding="utf-8")
+    monkeypatch.chdir(project)
+    env = {"LLMOPENFINANCE_HOME": str(home)}
+    load_dotenv(environ=env)
+    assert env["LLMOPENFINANCE_HOME"] == str(home)
+    assert "LLMOPENFINANCE_CONFIG" not in env
+    assert env["LLMOPENFINANCE_DB"] == "/home.db"  # the user-level file may set it
+    assert env["TELLER_APPLICATION_ID"] == "app_ok"
+
+
+@pytest.mark.parametrize("bad", ["app_x'});alert(1)//", "</script>", "nope", "app_"])
+def test_teller_application_id_must_be_plain(tmp_path: Path, bad: str):
+    config = tmp_path / "config.toml"
+    config.write_text(f'[teller]\napplication_id = "{bad}"\n', encoding="utf-8")
+    with pytest.raises(ConfigError, match="application_id"):
+        load_settings(config, {})
