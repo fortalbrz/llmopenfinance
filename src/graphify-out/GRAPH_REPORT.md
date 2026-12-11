@@ -1,231 +1,168 @@
 # Graph Report - src  (2026-12-11)
 
 ## Corpus Check
-- 20 files · ~32,309 words
+- 25 files · ~42,211 words
 - Verdict: corpus is large enough that graph structure adds value.
 
 ## Summary
-- 725 nodes · 1741 edges · 51 communities (30 shown, 21 thin omitted)
-- Extraction: 94% EXTRACTED · 6% INFERRED · 0% AMBIGUOUS · INFERRED: 97 edges (avg confidence: 0.9)
+- 708 nodes · 1570 edges · 29 communities (19 shown, 10 thin omitted)
+- Extraction: 95% EXTRACTED · 5% INFERRED · 0% AMBIGUOUS · INFERRED: 72 edges (avg confidence: 0.9)
 - Token cost: 0 input · 0 output
 
 ## Graph Freshness
-- Built from commit: `176791cb`
+- Built from commit: `85efcdba`
 - Run `git rev-parse HEAD` and compare to check if the graph is stale.
 - Run `graphify update .` after code changes (no API cost).
 
 ## Community Hubs (Navigation)
 - analytics.py
 - connect.py
-- FinanceStore
+- load_settings
 - typer
 - session.py
 - __main__.py
-- Any
+- teller.py
 - PluggyClient
-- sync.py
-- ToolRegistry
+- TellerTokenStore
+- tools.py
 - chat.py
-- create_app
+- pluggy.py
 - FinanceAssistant
-- ItemRow
-- PluggyError
-- categorize.py
+- _version.py
+- ProviderError
+- semantic.py
+- run_command
 - Notice
-- agent.py
-- web_stream.py
-- web.py
-- show_notice
 - _handle_server
-- store.py
-- _say
 - _configure
-- _host_address
-- _parse
-- _sync_worker
-- _guard
-- WebContext
-- SyncReport
-- _factories
-- build_assistant
+- OpenFinanceClient
+- current
+- _handle_chat
 - _TextGate
-- Any
-- t
-- _open_store
-- serve
-- _LiveView
-- _chat_events
-- prompt_label
-- .upsert_categories
-- item_result
-- _run_web_command
+- ChatSession
 
 ## God Nodes (most connected - your core abstractions)
-1. `t()` - 94 edges
-2. `Notice` - 33 edges
-3. `FinanceStore` - 30 edges
-4. `PluggyClient` - 29 edges
-5. `show_notice()` - 23 edges
-6. `create_app()` - 21 edges
-7. `_configure()` - 18 edges
-8. `sync_item()` - 18 edges
-9. `ChatSession` - 17 edges
-10. `_handle_chat()` - 16 edges
+1. `Notice` - 31 edges
+2. `PluggyClient` - 24 edges
+3. `load_settings()` - 24 edges
+4. `_configure()` - 23 edges
+5. `TellerClient` - 21 edges
+6. `current()` - 20 edges
+7. `ProviderError` - 17 edges
+8. `OpenFinanceClient` - 17 edges
+9. `build_base_tools()` - 17 edges
+10. `Settings` - 16 edges
 
 ## Surprising Connections (you probably didn't know these)
-- `_pluggy_client()` --uses--> `PluggyClient`  [INFERRED]
-  src/llmopenfinance/__main__.py → src/llmopenfinance/pluggy.py
+- `_apply_settings()` --uses--> `Settings`  [INFERRED]
+  llmopenfinance/__main__.py → llmopenfinance/settings.py
+- `_bootstrap()` --uses--> `Settings`  [INFERRED]
+  llmopenfinance/__main__.py → llmopenfinance/settings.py
 - `_build_assistant()` --uses--> `ChatSession`  [INFERRED]
-  src/llmopenfinance/__main__.py → src/llmopenfinance/session.py
-- `_handle_input()` --uses--> `ChatSession`  [INFERRED]
-  src/llmopenfinance/__main__.py → src/llmopenfinance/session.py
-- `_chat_loop()` --uses--> `ChatSession`  [INFERRED]
-  src/llmopenfinance/__main__.py → src/llmopenfinance/session.py
+  llmopenfinance/__main__.py → llmopenfinance/session.py
 - `_web_context()` --uses--> `ChatSession`  [INFERRED]
-  src/llmopenfinance/__main__.py → src/llmopenfinance/session.py
+  llmopenfinance/__main__.py → llmopenfinance/session.py
+- `_handle_items_add()` --uses--> `ProviderError`  [INFERRED]
+  llmopenfinance/__main__.py → llmopenfinance/providers.py
 
 ## Import Cycles
 - None detected.
 
-## Communities (51 total, 21 thin omitted)
+## Communities (29 total, 10 thin omitted)
 
 ### Community 0 - "analytics.py"
 Cohesion: 0.07
-Nodes (36): accounts_overview(), bills_overview(), brl(), build_snapshot(), cashflow(), _confidence(), detect_subscriptions(), find_recurring() (+28 more)
+Nodes (31): build_system_prompt(), system_prompt(), accounts_overview(), bills_overview(), brl(), build_snapshot(), cashflow(), _confidence() (+23 more)
 
 ### Community 1 - "connect.py"
+Cohesion: 0.10
+Nodes (13): build_page(), build_teller_page(), _js_string(), _json_js(), _make_handler(), do_GET(), do_POST(), _reply() (+5 more)
+
+### Community 2 - "load_settings"
 Cohesion: 0.06
-Nodes (18): build_page(), _js_string(), _make_handler(), do_GET(), do_POST(), _reply(), run_connect_flow(), _Session (+10 more)
+Nodes (24): set_home_currency(), _apply_settings(), _bootstrap(), provider_currency(), _app_id(), _check_keys(), _choice(), ConfigError (+16 more)
 
 ### Community 3 - "typer"
-Cohesion: 0.15
-Nodes (10): ask(), chat(), connect(), items_add(), items_list(), items_remove(), server(), status() (+2 more)
+Cohesion: 0.13
+Nodes (13): ask(), chat(), config_cmd(), connect(), describe_cmd(), _handle_models(), items_add(), items_remove() (+5 more)
+
+### Community 4 - "session.py"
+Cohesion: 0.13
+Nodes (5): has_credentials(), AssistantBuild, set_current(), Settings, ItemResult
 
 ### Community 5 - "__main__.py"
-Cohesion: 0.11
-Nodes (11): model_label(), _build_assistant(), _handle_ask(), _handle_chat(), _help_text(), _load_web(), main(), _maybe_sync() (+3 more)
+Cohesion: 0.10
+Nodes (9): _handle_items_list(), _handle_status(), _item_rows(), items_list(), main(), _resolve_language(), _State, status() (+1 more)
 
-### Community 6 - "Any"
-Cohesion: 0.17
-Nodes (9): account_row(), bill_row(), investment_row(), loan_row(), local_date(), _raw(), to_float(), to_int() (+1 more)
+### Community 6 - "teller.py"
+Cohesion: 0.09
+Nodes (8): _error(), normalise_account(), normalise_transaction(), _pluggy_category(), _retry_wait(), TellerClient, TellerError, _to_float()
 
-### Community 8 - "sync.py"
-Cohesion: 0.13
-Nodes (7): _consent_warning(), ItemResult, _sync_accounts(), sync_all(), sync_categories(), sync_item(), _try()
+### Community 7 - "PluggyClient"
+Cohesion: 0.07
+Nodes (3): PluggyClient, _retry_wait_seconds(), make_client()
 
-### Community 9 - "ToolRegistry"
-Cohesion: 0.12
-Nodes (6): format_tool_results(), _coerce(), to_json(), ToolRegistry, ToolResult, validate_arguments()
+### Community 9 - "tools.py"
+Cohesion: 0.08
+Nodes (20): _ask_data(), build_base_tools(), build_sql_tool(), _cashflow(), _coerce(), _coerce_array(), __getattr__(), _merchants() (+12 more)
 
 ### Community 10 - "chat.py"
-Cohesion: 0.16
-Nodes (7): _decode_call(), parse_text_tool_call(), parse_tool_calls(), stream_turn(), TextDelta, ToolCallsReady, ToolCall
+Cohesion: 0.09
+Nodes (13): ToolStatus, create_llm(), _decode_call(), format_tool_results(), is_local(), parse_text_tool_call(), parse_tool_calls(), _quota_switching_allowed() (+5 more)
 
-### Community 11 - "create_app"
-Cohesion: 0.17
-Nodes (10): parse_command(), create_app(), chat(), http_error(), sync(), unexpected_error(), _http_error_text(), json_error() (+2 more)
+### Community 14 - "ProviderError"
+Cohesion: 0.13
+Nodes (4): ProviderError, UnsupportedProductError, _is_transient(), _try()
 
-### Community 13 - "ItemRow"
-Cohesion: 0.15
-Nodes (9): _detail_cells(), _detail_headers(), _item_line(), item_list(), ItemRow, _items_fit(), _items_table(), _show_items() (+1 more)
+### Community 15 - "semantic.py"
+Cohesion: 0.08
+Nodes (16): classify_kind(), keyword_category(), local_category(), map_pluggy_category(), merchant_key(), signed_flow(), strip_accents(), ask_data() (+8 more)
 
-### Community 14 - "PluggyError"
-Cohesion: 0.12
-Nodes (5): _error_from_response(), PluggyError, _retry_wait_seconds(), run_sync(), _is_transient()
-
-### Community 15 - "categorize.py"
+### Community 20 - "Notice"
 Cohesion: 0.14
-Nodes (7): classify_kind(), keyword_category(), local_category(), map_pluggy_category(), merchant_key(), signed_flow(), strip_accents()
-
-### Community 16 - "Notice"
-Cohesion: 0.16
-Nodes (5): _process_chat_cmd(), ChatSession, _history_notices(), Notice, run_command()
-
-### Community 17 - "agent.py"
-Cohesion: 0.16
-Nodes (5): build_system_prompt(), system_prompt(), ToolStatus, format_date(), ToolSpec
-
-### Community 18 - "web_stream.py"
-Cohesion: 0.21
-Nodes (5): _Abort, _ndjson(), _ndjson_lines(), _ndjson_stream(), _ReleaseOnce
-
-### Community 19 - "web.py"
-Cohesion: 0.16
-Nodes (3): new_token(), _sync_force(), _token_matches()
-
-### Community 20 - "show_notice"
-Cohesion: 0.19
-Nodes (8): wait_for_item(), _connect_items(), _on_item(), _handle_connect(), _handle_items_add(), _pluggy_client(), version_cmd(), show_notice()
+Nodes (12): _connect_items(), _on_item(), _connect_teller(), _on_item(), _handle_connect(), build_assistant(), emit(), Factories (+4 more)
 
 ### Community 21 - "_handle_server"
-Cohesion: 0.21
-Nodes (6): _announce_server(), _bind_failed(), _handle_server(), _serve(), ServerOptions, _web_context()
+Cohesion: 0.13
+Nodes (9): _announce_server(), _bind_failed(), _build_assistant(), _handle_server(), _load_web(), _serve(), ServerOptions, _web_context() (+1 more)
 
-### Community 23 - "store.py"
-Cohesion: 0.23
-Nodes (3): dig(), item_row(), parse_timestamp()
+### Community 25 - "_configure"
+Cohesion: 0.12
+Nodes (3): _configure(), _validate_open_finance(), _validate_provider()
 
-### Community 24 - "_say"
-Cohesion: 0.23
-Nodes (6): banner(), _clean(), data_counts(), interactive(), _say(), _styled()
+### Community 31 - "OpenFinanceClient"
+Cohesion: 0.07
+Nodes (7): OpenFinanceClient, _consent_warning(), _sync_accounts(), sync_all(), sync_categories(), sync_item(), SyncReport
 
-### Community 26 - "_host_address"
-Cohesion: 0.22
-Nodes (4): _host_address(), is_loopback_host(), normalize_host(), server_url()
+### Community 32 - "current"
+Cohesion: 0.11
+Nodes (13): _factories(), _handle_ask(), _handle_config(), _handle_items_add(), _handle_items_remove(), _llm(), _maybe_sync(), _open_store() (+5 more)
 
-### Community 27 - "_parse"
+### Community 33 - "_handle_chat"
 Cohesion: 0.25
-Nodes (4): _parse(), render_answer(), _render_live(), _render_plain()
+Nodes (4): model_label(), provider_name(), _handle_chat(), _help_text()
 
-### Community 28 - "_sync_worker"
-Cohesion: 0.24
-Nodes (5): _command_events(), _notice_event(), _progress_event(), _sync_worker(), _WorkerDone
-
-### Community 29 - "_guard"
-Cohesion: 0.22
-Nodes (5): check_request(), _guard(), host_allowed(), is_wildcard_host(), _login()
-
-### Community 30 - "WebContext"
-Cohesion: 0.24
-Nodes (3): Factories, _after_sync(), WebContext
-
-### Community 32 - "_factories"
-Cohesion: 0.22
-Nodes (4): create_llm(), _factories(), _llm(), _run_sync()
-
-### Community 33 - "build_assistant"
-Cohesion: 0.25
-Nodes (5): is_local(), provider_name(), AssistantBuild, build_assistant(), emit()
-
-### Community 35 - "Any"
-Cohesion: 0.28
-Nodes (4): _chat_loop(), _handle_input(), _item_rows(), _render_answer()
-
-### Community 36 - "t"
-Cohesion: 0.25
-Nodes (3): t(), _warn_once(), _sync_events()
-
-### Community 37 - "_open_store"
-Cohesion: 0.25
-Nodes (4): _handle_items_list(), _handle_items_remove(), _handle_status(), _open_store()
+### Community 35 - "ChatSession"
+Cohesion: 0.14
+Nodes (8): _chat_loop(), _handle_describe(), _handle_input(), _process_chat_cmd(), _render_answer(), _tool_specs(), ChatSession, parse_command()
 
 ## Knowledge Gaps
-- **21 thin communities (<3 nodes) omitted from report** — run `graphify query` to explore isolated nodes.
+- **10 thin communities (<3 nodes) omitted from report** — run `graphify query` to explore isolated nodes.
 
 ## Suggested Questions
 _Questions this graph is uniquely positioned to answer:_
 
-- **Why does `t()` connect `t` to `analytics.py`, `connect.py`, `typer`, `session.py`, `__main__.py`, `sync.py`, `ToolRegistry`, `chat.py`, `create_app`, `FinanceAssistant`, `ItemRow`, `PluggyError`, `Notice`, `agent.py`, `web_stream.py`, `web.py`, `show_notice`, `_handle_server`, `ui.py`, `_say`, `_configure`, `_parse`, `_sync_worker`, `_guard`, `build_assistant`, `Any`, `_open_store`, `_LiveView`, `item_result`?**
-  _High betweenness centrality (0.316) - this node is a cross-community bridge._
-- **Are the 3 inferred relationships involving `Notice` (e.g. with `show_notice()` and `_notice_event()`) actually correct?**
-  _`Notice` has 3 INFERRED edges - model-reasoned connections that need verification._
+- **Why does `PluggyClient` connect `PluggyClient` to `connect.py`, `pluggy.py`, `session.py`?**
+  _High betweenness centrality (0.084) - this node is a cross-community bridge._
+- **Are the 3 inferred relationships involving `PluggyClient` (e.g. with `run_connect_flow()` and `wait_for_item()`) actually correct?**
+  _`PluggyClient` has 3 INFERRED edges - model-reasoned connections that need verification._
 - **Should `analytics.py` be split into smaller, more focused modules?**
-  _Cohesion score 0.06594594594594595 - nodes in this community are weakly interconnected._
-- **Why does `FinanceStore` connect `FinanceStore` to `_open_store`, `__main__.py`, `Any`, `sync.py`, `.upsert_categories`, `.close`, `store.py`?**
-  _High betweenness centrality (0.082) - this node is a cross-community bridge._
-- **Are the 4 inferred relationships involving `FinanceStore` (e.g. with `_sync_accounts()` and `sync_all()`) actually correct?**
-  _`FinanceStore` has 4 INFERRED edges - model-reasoned connections that need verification._
+  _Cohesion score 0.07023705004389816 - nodes in this community are weakly interconnected._
+- **Why does `TellerClient` connect `teller.py` to `session.py`, `PluggyClient`, `TellerTokenStore`, `ProviderError`, `.from_settings`, `.close`?**
+  _High betweenness centrality (0.061) - this node is a cross-community bridge._
 - **Should `connect.py` be split into smaller, more focused modules?**
-  _Cohesion score 0.06448202959830866 - nodes in this community are weakly interconnected._
-- **Why does `PluggyClient` connect `PluggyClient` to `connect.py`, `session.py`, `__main__.py`, `sync.py`, `.close`, `PluggyError`, `.from_env`, `.__init__`, `.__enter__`, `show_notice`?**
-  _High betweenness centrality (0.069) - this node is a cross-community bridge._
+  _Cohesion score 0.09841269841269841 - nodes in this community are weakly interconnected._
+- **Why does `OpenFinanceClient` connect `OpenFinanceClient` to `session.py`?**
+  _High betweenness centrality (0.050) - this node is a cross-community bridge._
+- **Should `load_settings` be split into smaller, more focused modules?**
+  _Cohesion score 0.05795918367346939 - nodes in this community are weakly interconnected._
