@@ -1,5 +1,5 @@
 [build-system]
-requires = ["setuptools>=61.0", "wheel"]
+requires = ["setuptools>=77.0", "wheel"]
 build-backend = "setuptools.build_meta"
 
 [project]
@@ -9,7 +9,8 @@ description = "Console and web chat with an LLM financial assistant over your Op
 readme = "README.md"
 requires-python = ">=3.12"
 authors = [{ name = "Jorge Albuquerque" }]
-license = { file = "LICENSE" }
+license = "MIT"
+license-files = ["LICENSE"]
 keywords = ["open finance", "pluggy", "teller", "llm", "pyllmrouter", "ollama", "claude", "duckdb", "personal finance"]
 classifiers = [
     "Development Status :: 3 - Alpha",
